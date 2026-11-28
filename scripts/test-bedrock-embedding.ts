@@ -6,7 +6,7 @@
  * 2. BEDROCK_MANTLE_API_KEY in .env
  */
 
-import { BedrockEmbeddingProvider } from './src/embedding/bedrock-provider';
+import { BedrockEmbeddingProvider } from '../src/embedding/bedrock-provider';
 import * as dotenv from 'dotenv';
 
 // Load environment variables

@@ -57,7 +57,7 @@ export class BedrockEmbeddingProvider implements EmbeddingProvider {
   async embed(text: string): Promise<number[]> {
     if (!text || text.trim().length === 0) {
       // Return zero vector for empty input
-      return Array(this.dimension).fill(0);
+      return new Array<number>(this.dimension).fill(0);
     }
 
     try {
@@ -116,7 +116,7 @@ export class BedrockEmbeddingProvider implements EmbeddingProvider {
 
     if (nonEmptyTexts.length === 0) {
       // All inputs empty, return zero vectors
-      return texts.map(() => Array(this.dimension).fill(0));
+      return texts.map(() => new Array<number>(this.dimension).fill(0));
     }
 
     try {
@@ -147,8 +147,8 @@ export class BedrockEmbeddingProvider implements EmbeddingProvider {
       const sorted = data.data.sort((a, b) => a.index - b.index);
 
       // Build result array, filling zero vectors for empty inputs
-      const result: number[][] = texts.map(() => Array(this.dimension).fill(0));
-      sorted.forEach((item, i) => {
+      const result: number[][] = texts.map(() => new Array<number>(this.dimension).fill(0));
+      sorted.forEach((item) => {
         const originalIdx = nonEmptyIndices[item.index];
         
         // Validate dimension

@@ -21,7 +21,7 @@ export interface Evidence {
   repository: string;
   
   /** Actual content of the evidence */
-  content: any; // JSONB in PostgreSQL
+  content: unknown; // JSONB in PostgreSQL; read it through a type guard
   
   /** SHA-256 hash of content for deduplication */
   contentHash: string;
@@ -296,7 +296,7 @@ export interface Preference extends KnowledgeBase {
   key: string;
   
   /** Preference value */
-  value: any;
+  value: unknown;
   
   /** Where this preference applies */
   scope: 'global' | 'repository' | 'user';

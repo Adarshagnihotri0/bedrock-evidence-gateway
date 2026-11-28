@@ -11,13 +11,11 @@ import { EmbeddingProvider } from './types';
 export class MockEmbeddingProvider implements EmbeddingProvider {  readonly name = 'mock';  readonly model = 'mock-embedding';
   readonly dimension = 1536;
 
-  async embed(text: string): Promise<number[]> {
+  embed(text: string): Promise<number[]> {
     // Deterministic mock based on text content
     // Different texts produce different vectors
     const hash = this.simpleHash(text);
-    return Array(this.dimension).fill(0).map((_, i) => 
-      Math.sin(hash + i * 0.1) * 0.5
-    );
+    return Promise.resolve(Array.from({ length: this.dimension }, (_, i) => Math.sin(hash + i * 0.1) * 0.5));
   }
 
   async embedBatch(texts: string[]): Promise<number[][]> {

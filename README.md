@@ -1,83 +1,95 @@
-# Agent Memory: evidence → knowledge → retrieval
+# Agent Memory: evidence → knowledge → recall
 
-**Long-term memory for AI coding agents, built so that memory is reproducible.** Every agent session already leaves evidence behind: git diffs, terminal output, test results, conversation turns. This project turns that evidence into deduplicated, content-addressed knowledge and retrieves it by meaning in later sessions. It sits behind an Anthropic/OpenAI-compatible Bedrock proxy so agents get memory without changing anything.
+**Long-term memory for AI coding agents, built so that memory is reproducible.** Every agent session leaves evidence behind: terminal runs, test results, git diffs, conversation turns. This project turns that evidence into deduplicated, content-addressed facts, retrieves them by meaning, and appends the relevant ones to the agent's next request through an Anthropic/OpenAI-compatible Bedrock proxy, with no change to the agent.
 
 ```
- agent session
-      │  (proxy: /v1/messages, /v1/chat/completions → AWS Bedrock)
-      ▼
-┌──────────────┐   ┌──────────────────┐   ┌───────────────────┐   ┌──────────────────┐
-│  Collectors  │──►│ Evidence layer   │──►│ Knowledge layer   │──►│ Projection layer │
-│ git, terminal│   │ canonical JSON,  │   │ extractors →      │   │ embeddings →     │
-│ tests, chat  │   │ SHA-256 identity,│   │ (type, subject,   │   │ Neo4j vector     │
-│              │   │ provenance, PG   │   │ predicate, object)│   │ index            │
-└──────────────┘   └──────────────────┘   └───────────────────┘   └────────┬─────────┘
-                                                                           │
-                                              query → embed → vector search → hydrate from Postgres
+ ingest (npm run ingest)                                   agent request (proxy, MEMORY_RECALL=true)
+      │                                                          │
+┌─────▼────────┐   ┌────────────────────┐   ┌───────────────┐    │  latest user message
+│  Collectors  │──►│ Evidence           │──►│ Knowledge     │    ▼
+│ terminal,    │   │ canonical JSON,    │   │ (type,subject,│  embed → Neo4j vector search
+│ tests, git,  │   │ SHA-256 identity   │   │ predicate,    │    → hydrate facts + evidence from Postgres
+│ conversation │   │ incl. repo + type  │   │ object) + all │    → append <project_memory> to system prompt
+└──────────────┘   └────────────────────┘   │ supporting    │       (400 ms budget, fails open)
+                     Postgres (truth)       │ evidence      │
+                                            └──────┬────────┘
+                                                   │ embeddings backfill
+                                                   ▼
+                                          Neo4j vector index (projection, rebuildable)
 ```
 
 ## The problem
 
-Agents start every session from zero. Vector-only memory answers "what text looks similar", not "what do we know about `AuthService`". A memory that can't be replayed can't be trusted: if re-running ingestion gives different results, you can't tell a regression from noise.
+Agents start every session from zero. Vector-only memory answers "what text looks similar", not "what do we know about `npm run build`". And memory that can't be replayed can't be trusted: if re-running ingestion gives different results, you can't tell a regression from noise.
 
-## Approach
+## Guarantees, and where they are enforced
 
-The system is built in layers. Each layer is **frozen** behind written invariants before the next one starts.
-
-| Layer | Guarantees | Docs |
+| Guarantee | How | Tested in |
 |---|---|---|
-| **1. Evidence** (frozen) | Canonical serialization (RFC-0001, cross-language test vectors) · SHA-256 content addressing · global dedup · full provenance · 10 evidence types in Postgres JSONB | [`docs/architecture/phase1`](docs/architecture/phase1) |
-| **2. Knowledge** (frozen) | Knowledge identity = `SHA256(canonical(type, subject, predicate, object))`; confidence and context are metadata, never identity · deterministic ordering · byte-for-byte replay (invariants K1–K14) | [`docs/architecture/phase2`](docs/architecture/phase2) |
-| **3. Projection** (in progress) | Embeddings (Bedrock, OpenAI or a deterministic mock) projected into a Neo4j vector index; Postgres stays the source of truth (invariants G1–G8) | [`docs/architecture/phase3`](docs/architecture/phase3) |
+| Same evidence is stored once | `evidence.content_hash` is UNIQUE; identity = SHA-256 of canonical `{repository, type, content}` | `tests/unit/pipeline.spec.ts` |
+| Same output in two repos stays two events | repository and type are part of evidence identity | `pipeline.spec.ts` |
+| Same fact is stored once, with every supporting evidence | knowledge identity = SHA-256 of canonical `(type, subject, predicate, object)`; support rows per evidence | `pipeline.spec.ts` |
+| Concurrent writers converge on one fact | `INSERT … ON CONFLICT DO NOTHING`, then read the winner, inside one transaction | `pipeline.spec.ts` |
+| Facts can be proven from evidence | `ReplayVerifier` re-hashes evidence and re-runs the extractors | `tests/unit/replay.spec.ts` |
+| Canonical form matches RFC-0001 | one serializer (`src/pipeline/canonical.ts`) used everywhere; rejects NaN/Infinity rather than coercing | `canonical.spec.ts`, `npm run test:canonical` |
+| Memory never blocks the agent | recall has a time budget and fails open | `tests/unit/recall.spec.ts` |
+| Postgres is the source of truth | Neo4j holds only hash + embedding; every result is re-read from Postgres | `tests/projection` (needs Neo4j) |
 
 ## Design decisions
 
-- **One hasher, one canonical form.** `src/pipeline/knowledge-hasher.ts` is the only place identity is computed. Pipeline, replay, tests and verification all call it, so they can't drift apart.
-- **Postgres is truth, Neo4j is a projection.** The graph can be dropped and rebuilt from Postgres at any time. Retrieval hydrates results from Postgres, so a stale index can't return stale content.
-- **Retrieval is deliberately dumb.** `VectorRetrievalService` runs query → embed → vector search → hydrate, with no ranking heuristics and no LLM. Ranking changes are measured against that baseline, not guessed.
-- **Measure before tuning.** `evaluation/` has a graded relevance corpus (grade 1–3 per document, stable hashes that survive rebuilds). `npm run evaluate:retrieval-v2` reports Recall@1/5/10, MRR and NDCG from the same ground truth.
-- **Providers behind interfaces.** Evidence, knowledge and embedding providers are swappable (`src/adapters/`, `src/embedding/`), with fake implementations for tests.
+- **Postgres is truth, Neo4j is a projection.** The graph can be dropped and rebuilt at any time; ingestion never waits for it.
+- **Retrieval is deliberately plain.** Embed, vector search, hydrate. No ranking heuristics and no LLM, so ranking changes are measured against a fixed baseline (`evaluation/`, Recall@k, MRR, NDCG).
+- **Rule-based extractors, versioned.** Deterministic output is what makes replay possible. Every fact records its extractor name and version, so changing an extractor is visible rather than silent.
+- **Memory is appended, never prepended,** to the system prompt, so the agent's cached prompt prefix survives.
+- **No hidden database logic.** Behaviour lives in TypeScript and versioned SQL migrations, not in stored procedures.
+
+What was wrong before these guarantees held, and why each fix was chosen, is in **[docs/DESIGN_REVIEW.md](docs/DESIGN_REVIEW.md)**.
 
 ## Run it
 
-Requires Node 20+, Postgres, Neo4j 5 (for retrieval) and AWS Bedrock access.
+Requires Node 20+, PostgreSQL 14+, Neo4j 5 (for retrieval) and a Bedrock API key.
 
 ```bash
-cp .env.example .env          # AWS_REGION, BEDROCK_MANTLE_API_KEY, DATABASE_URL, NEO4J_*
+cp .env.example .env               # DATABASE_URL, NEO4J_*, BEDROCK_MANTLE_API_KEY, AWS_REGION
 npm ci
-npm run build && npm start    # proxy on $PORT (default 3000)
+npm run migrate                    # creates evidence, knowledge, knowledge_support, execution_traces
 
-npm run ingest                # collect evidence → extract knowledge
+npm run ingest                     # collect evidence → extract knowledge
 npx ts-node scripts/create-vector-index.ts
-npx ts-node scripts/embeddings-backfill.ts
-npm run evaluate:retrieval-v2 # retrieval metrics against the corpus
+npm run embeddings:backfill        # project knowledge + embeddings into Neo4j
+
+MEMORY_RECALL=true npm run dev     # proxy on :3000 with recall turned on
+ANTHROPIC_BASE_URL=http://localhost:3000 claude
 ```
 
-## Tests and verification
+Recall settings: `MEMORY_RECALL_TIMEOUT_MS` (400), `MEMORY_RECALL_LIMIT` (8), `MEMORY_RECALL_MIN_SCORE` (0.75), `MEMORY_REPOSITORY` (only recall facts seen in this repository).
+
+## Tests
 
 ```bash
-npm test                      # jest: projection layer
-npm run test:canonical        # canonical serialization vs. RFC-0001 vectors (set CANONICAL_VECTORS_DIR)
-npm run verify:audit          # re-checks audit findings against the code
-npm run docs:health           # docs link/structure checks (also runs in CI)
+npm run lint         # type-aware ESLint on the memory core, zero warnings
+npm run typecheck
+npm test             # 27 unit and pipeline tests on an in-memory PostgreSQL loaded with the real migrations
 ```
+
+CI also applies the migrations to a real PostgreSQL 16 (twice, to prove they're idempotent) and runs the projection tests against a real Neo4j 5.
 
 ## Layout
 
 ```
-src/
-  server.ts, bedrock.ts, adapters.ts   Anthropic/OpenAI-compatible proxy to Bedrock
-  evidence/                            git, terminal and test collectors
-  pipeline/                            admission, knowledge extraction, hashing, ordering
-  extractors/                          conversation and terminal-output extractors
-  embedding/                           Bedrock / OpenAI / mock embedding providers
-  projection/                          Neo4j backend
-  retrieval/                           vector retrieval service + CLI
-evaluation/                            graded retrieval corpus
-docs/architecture/                     per-phase design, ADRs and invariants
-docs/journal/                          dated engineering notes from each phase
+migrations/        versioned schema (evidence, knowledge, support, traces, immutability trigger)
+src/pipeline/      canonical JSON, evidence admission, knowledge admission, replay verification
+src/extractors/    terminal-output and conversation extractors, typed content readers
+src/adapters/      Postgres providers for evidence, knowledge and support
+src/embedding/     Bedrock, OpenAI and deterministic mock embedding providers
+src/projection/    Neo4j projection backend
+src/retrieval/     vector retrieval service and CLI
+src/memory/        recall: retrieve, format and inject memory into proxied requests
+src/server.ts      Anthropic/OpenAI-compatible proxy to Bedrock
+evaluation/        graded retrieval corpus
+docs/              architecture per phase, ADRs, invariants, design review, journal
 ```
 
-## Status
+## Status and limitations
 
-A research project. The evidence and knowledge layers are frozen and replay-verified. Projection and retrieval work end to end; the v2 relevance corpus is still being filled in, so there are no published retrieval numbers yet. The proxy part has continued as [aiFlow](https://github.com/Adarshagnihotri0/aiFlow).
+Research project, working end to end: ingest, replay-verified knowledge, vector retrieval and recall into live agent requests. Known gaps are listed in the [design review](docs/DESIGN_REVIEW.md#known-limitations): no temporal invalidation of superseded facts, rule-based extraction, and no check yet that query and index embeddings come from the same model. The older Graphiti mirroring (`ENABLE_MEMORY_INTEGRATION`) is kept for comparison but is not part of this pipeline. The general-purpose gateway continued as [aiFlow](https://github.com/Adarshagnihotri0/aiFlow).

@@ -19,6 +19,7 @@ import yaml from 'yaml';
 import fs from 'fs';
 import { VectorRetrievalService } from '../src/retrieval/vector-retrieval';
 import { EmbeddingProvider } from '../src/embedding/types';
+import { BedrockEmbeddingProvider } from '../src/embedding/bedrock-provider';
 
 interface RelevantDocument {
   hash: string;

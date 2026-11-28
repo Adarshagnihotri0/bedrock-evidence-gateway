@@ -2,7 +2,7 @@
 // Purpose: Define extraction contract for evidence types
 
 import { Evidence } from './knowledge.js';
-import { Knowledge, NewKnowledge } from './knowledge-extraction.js';
+import { NewKnowledge } from './knowledge-extraction.js';
 
 /**
  * Extractor for converting evidence into knowledge

@@ -13,6 +13,10 @@
 import { Evidence } from '../types/knowledge';
 import { NewKnowledge } from '../types/knowledge-extraction';
 import { KnowledgeExtractor } from '../types/extractors';
+import { readConversationContent } from './content';
+
+/** v2: subjects scoped per conversation; `go` no longer matched as a language (too many false positives). */
+const EXTRACTOR_VERSION = 2;
 
 export class ConversationExtractor implements KnowledgeExtractor {
   
@@ -24,11 +28,10 @@ export class ConversationExtractor implements KnowledgeExtractor {
     const knowledge: NewKnowledge[] = [];
     
     try {
-      const content = evidence.content;
-      const role = content.role || 'unknown';
-      const message = content.message || '';
-      const turnIndex = content.turnIndex;
-      const conversationTitle = content.conversationTitle || 'Untitled';
+      const { role, message, turnIndex, conversationId } = readConversationContent(evidence.content);
+      // Facts are scoped to their conversation: an unscoped `conversation:3` would merge
+      // turn 3 of every conversation into one identity.
+      const turnSubject = `conversation:${conversationId}:turn:${turnIndex}`;
       
       // Skip very short messages
       if (message.length < 10) {
@@ -41,12 +44,12 @@ export class ConversationExtractor implements KnowledgeExtractor {
         knowledge.push({
           evidenceId: evidence.id,
           type: 'fact',
-          subject: `conversation:${turnIndex}`,
+          subject: turnSubject,
           predicate: 'mentions_technology',
           object: tech,
           confidence: 0.8,
           extractorName: 'conversation-extractor',
-          extractorVersion: 1
+          extractorVersion: EXTRACTOR_VERSION
         });
       }
       
@@ -65,12 +68,12 @@ export class ConversationExtractor implements KnowledgeExtractor {
             knowledge.push({
               evidenceId: evidence.id,
               type: 'fact',
-              subject: `conversation:${turnIndex}`,
+              subject: turnSubject,
               predicate: 'decided',
               object: decision,
               confidence: 0.85,
               extractorName: 'conversation-extractor',
-              extractorVersion: 1
+              extractorVersion: EXTRACTOR_VERSION
             });
           }
         }
@@ -90,12 +93,12 @@ export class ConversationExtractor implements KnowledgeExtractor {
             knowledge.push({
               evidenceId: evidence.id,
               type: 'fact',
-              subject: `conversation:${turnIndex}`,
+              subject: turnSubject,
               predicate: 'problem_identified',
               object: problem,
               confidence: 0.75,
               extractorName: 'conversation-extractor',
-              extractorVersion: 1
+              extractorVersion: EXTRACTOR_VERSION
             });
           }
         }
@@ -105,12 +108,12 @@ export class ConversationExtractor implements KnowledgeExtractor {
       knowledge.push({
         evidenceId: evidence.id,
         type: 'fact',
-        subject: conversationTitle,
+        subject: `conversation:${conversationId}`,
         predicate: 'has_turn',
         object: `turn:${turnIndex}:${role}`,
         confidence: 0.9,
         extractorName: 'conversation-extractor',
-        extractorVersion: 1
+        extractorVersion: EXTRACTOR_VERSION
       });
       
     } catch (error) {
@@ -127,7 +130,7 @@ export class ConversationExtractor implements KnowledgeExtractor {
     const technologies: string[] = [];
     const techPatterns = [
       // Languages
-      /\b(typescript|javascript|python|go|rust|java|kotlin|swift)\b/gi,
+      /\b(typescript|javascript|python|golang|rust|java|kotlin|swift)\b/gi,
       // Frameworks
       /\b(react|vue|angular|express|fastify|next\.js|nuxt|gatsby)\b/gi,
       // Databases

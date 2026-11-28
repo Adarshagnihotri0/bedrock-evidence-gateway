@@ -20,7 +20,7 @@ import { BedrockEmbeddingProvider } from '../src/embedding/bedrock-provider';
 // import { MockEmbeddingProvider } from '../src/embedding/mock-provider';
 // import { OpenAIEmbeddingProvider } from '../src/embedding/openai-provider';
 
-async function backfillEmbeddings(
+export async function backfillEmbeddings(
   neo4j: Driver,
   pg: Pool,
   provider: EmbeddingProvider,
@@ -149,4 +149,6 @@ async function main() {
   }
 }
 
-main().catch(console.error);
+if (require.main === module) {
+  main().catch(console.error);
+}

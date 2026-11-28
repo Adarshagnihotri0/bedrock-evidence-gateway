@@ -8,50 +8,9 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-// Adapted from admission-pipeline.ts canonical serialization
-function canonicalSerialize(value: unknown): string {
-  if (value === null) return 'null';
-  if (value === true) return 'true';
-  if (value === false) return 'false';
-  
-  if (typeof value === 'number') {
-    return JSON.stringify(value);  // Subject to DECISION-002
-  }
-  
-  if (typeof value === 'string') {
-    return JSON.stringify(value);  // Subject to DECISION-009
-  }
-  
-  if (Array.isArray(value)) {
-    const elements = value.map(el => canonicalSerialize(el));
-    return `[${elements.join(',')}]`;
-  }
-  
-  if (typeof value === 'object' && value !== null) {
-    const sorted: Record<string, unknown> = {};
-    const keys = Object.keys(value).sort((a, b) => {
-      // UTF-8 byte-order comparison
-      return Buffer.from(a, 'utf8').compare(Buffer.from(b, 'utf8'));
-    });
-    
-    for (const key of keys) {
-      sorted[key] = (value as Record<string, unknown>)[key];
-    }
-    
-    const pairs: string[] = [];
-    for (const key of keys) {
-      const keyStr = JSON.stringify(key);
-      const valStr = canonicalSerialize(sorted[key]);
-      pairs.push(`${keyStr}:${valStr}`);
-    }
-    
-    return `{${pairs.join(',')}}`;
-  }
-  
-  throw new Error(`Unsupported type: ${typeof value}`);
-}
+// Runs the production serializer, not a copy, against the RFC-0001 vectors.
+import { canonicalSerialize } from '../../src/pipeline/canonical';
 
-// Test runner
 interface TestVector {
   id: string;
   title: string;
@@ -106,5 +65,6 @@ for (const file of files) {
 }
 
 console.log(`\n${passed}/${passed + failed} tests passed`);
+if (failed > 0) process.exitCode = 1;
 
 export {};

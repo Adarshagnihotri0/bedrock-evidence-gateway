@@ -18,7 +18,10 @@
 import { Neo4jProjectionBackend } from '../../src/projection/neo4j-backend';
 import { Knowledge } from '../../src/projection/types';
 
-describe('Neo4jProjectionBackend', () => {
+// Needs a running Neo4j: set NEO4J_URI (CI starts one as a service container).
+const describeWithNeo4j = process.env.NEO4J_URI ? describe : describe.skip;
+
+describeWithNeo4j('Neo4jProjectionBackend', () => {
   let backend: Neo4jProjectionBackend;
 
   beforeAll(async () => {

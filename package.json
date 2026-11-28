@@ -1,14 +1,12 @@
 {
   "name": "bedrock-proxy",
   "version": "1.0.0",
-  "description": "Anthropic-compatible proxy for AWS Bedrock — integrates with Claude Code",
+  "description": "Anthropic-compatible proxy for AWS Bedrock \u2014 integrates with Claude Code",
   "main": "dist/index.js",
   "scripts": {
     "build": "tsc",
-    "build:notify": "npm run build",
     "start": "node dist/index.js",
     "dev": "nodemon src/index.ts",
-    "dev:notify": "npm run dev",
     "test": "jest",
     "test:watch": "jest --watch",
     "evaluate:retrieval": "ts-node scripts/evaluate-retrieval.ts",
@@ -18,7 +16,11 @@
     "ingest": "ts-node src/cli/ingest.ts",
     "verify:audit": "ts-node scripts/verify-audit.ts",
     "test:canonical": "ts-node tests/canonical/canonical.test-script.ts",
-    "docs:health": "node scripts/docs-health.js"
+    "docs:health": "node scripts/docs-health.js",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src/pipeline src/adapters/postgres-evidence-provider.ts src/adapters/postgres-knowledge-provider.ts src/adapters/knowledge-support-provider.ts src/retrieval src/memory src/embedding src/extractors src/types --ext .ts --max-warnings 0",
+    "migrate": "ts-node scripts/migrate.ts",
+    "embeddings:backfill": "ts-node scripts/embeddings-backfill.ts"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.758.0",
@@ -39,11 +41,18 @@
     "@types/pg": "^8.20.0",
     "@types/pg-query-stream": "^1.0.3",
     "@types/uuid": "^10.0.0",
+    "@typescript-eslint/eslint-plugin": "^7.18.0",
+    "@typescript-eslint/parser": "^7.18.0",
+    "eslint": "^8.57.1",
     "jest": "^30.4.2",
+    "pg-mem": "^3.0.14",
     "pg-query-stream": "^4.16.0",
     "ts-jest": "^29.4.11",
     "ts-node": "^10.9.2",
     "typescript": "^5.4.5",
     "yaml": "^2.9.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

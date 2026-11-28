@@ -4,6 +4,7 @@
 import { Evidence } from '../types/knowledge.js';
 import { NewKnowledge } from '../types/knowledge-extraction.js';
 import { KnowledgeExtractor } from '../types/extractors.js';
+import { readTerminalContent } from './content';
 
 /**
  * Extracts knowledge from terminal_output evidence
@@ -24,15 +25,10 @@ export class TerminalOutputExtractor implements KnowledgeExtractor {
     const knowledge: NewKnowledge[] = [];
     
     try {
-      const content = evidence.content;
-      const command = content.command || '';
-      const exitCode = content.exitCode;
-      const output = content.output || '';
-      const stderr = content.stderr || '';
-      const duration = content.duration;
+      const { command, exitCode, output, stderr, duration } = readTerminalContent(evidence.content);
       
-      // Skip if no command
-      if (!command) {
+      // Nothing to record without a command and a known outcome.
+      if (!command || exitCode === undefined) {
         return knowledge;
       }
       

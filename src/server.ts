@@ -1,146 +1,99 @@
 import express from 'express';
 import { invokeModel, invokeModelStream, invokeModelOpenAI, invokeModelStreamOpenAI } from './bedrock';
 import { AVAILABLE_MODELS, STATIC_MODEL_ID } from './adapters';
-import { storeConversationMemory, getMemoryContext, getRecentHistory, clearMemorySession, getMemoryStats } from './middleware/memory';
+import { storeConversationMemory, getRecentHistory, clearMemorySession, getMemoryStats } from './middleware/memory';
+import { recall, recallOptionsFromEnv, type JsonObject } from './memory/recall';
+import { getRecaller } from './memory/recaller';
+import { logger } from './utils/logger';
 
 const app = express();
 app.use(express.json({ limit: '10mb' }));
 
-// ── Memory Integration Middleware ──────────────────────────────────────────────
+// Legacy: mirror conversations into Graphiti. The evidence → knowledge pipeline is fed by `npm run ingest`.
 if (process.env.ENABLE_MEMORY_INTEGRATION === 'true') {
   app.use(storeConversationMemory);
-  console.log('✓ Graphiti memory integration enabled');
+  logger.info('Graphiti conversation mirroring enabled');
 }
 
-// ── Request Traffic Logger (CRITICAL FOR DEBUGGING) ───────────────────────────
-app.use((req, res, next) => {
-  const timestamp = new Date().toISOString();
-  console.log(`\n[${timestamp}] 📥 INCOMING REQUEST:`);
-  console.log(`  Method: ${req.method}`);
-  console.log(`  URL: ${req.url}`);
-  console.log(`  IP: ${req.ip}`);
-  if (req.body && Object.keys(req.body).length > 0) {
-    console.log(`  Body preview:`, JSON.stringify(req.body).substring(0, 200));
-  }
+// Request log: metadata only. Bodies carry prompts and are never logged.
+app.use((req, _res, next) => {
+  logger.debug('request', { method: req.method, url: req.url, ip: req.ip });
   next();
 });
 
-// ── Health check ──────────────────────────────────────────────────────────────
+const recallOptions = recallOptionsFromEnv();
+if (recallOptions) logger.info('memory recall enabled', { ...recallOptions });
+
+/** Append recalled project memory to the request when MEMORY_RECALL=true. Never fails the request. */
+async function withMemory(body: JsonObject, format: 'anthropic' | 'openai'): Promise<JsonObject> {
+  if (!recallOptions) return body;
+  const result = await recall(body, format, getRecaller(), {
+    ...recallOptions,
+    onError: (error) => logger.warn('memory recall failed; continuing without memory', { error: String(error) }),
+  });
+  logger.debug('memory recall', { recalled: result.recalled, skipped: result.skipped });
+  return result.body;
+}
+
+function sendError(res: express.Response, err: unknown, format: 'anthropic' | 'openai'): void {
+  const message = err instanceof Error ? err.message : String(err);
+  const explicit = (err as { status?: unknown })?.status;
+  const parsed = /\b(\d{3})\b/.exec(message)?.[1];
+  const candidate = typeof explicit === 'number' ? explicit : parsed ? Number(parsed) : 500;
+  const status = candidate >= 400 && candidate <= 599 ? candidate : 500;
+  logger.error('upstream error', { status, message });
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  if (status === 429) res.setHeader('Retry-After', '2');
+  const type = status === 429 ? 'rate_limit_error' : 'bedrock_error';
+  if (format === 'anthropic') res.status(status).json({ type: 'error', error: { type, message } });
+  else res.status(status).json({ error: { message, type, code: status } });
+}
+
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok' });
 });
 
-// ── Model list (Claude Code calls this on startup) ────────────────────────────
+// Claude Code reads the model list on startup.
 app.get('/v1/models', (_req, res) => {
   res.json({ object: 'list', data: AVAILABLE_MODELS });
 });
 
-// ── Anthropic messages endpoint ───────────────────────────────────────────────
 app.post('/v1/messages', async (req, res) => {
   try {
-    const body = req.body as Record<string, unknown>;
-    const isStream = body['stream'] === true;
-
-    console.log(`[${new Date().toISOString()}] anthropic ${isStream ? 'stream' : 'sync '} → ${STATIC_MODEL_ID}`);
-
-    if (isStream) {
-      console.log("streaming response...2");
-      const responseText = await invokeModelStream(body, res);
-      // Play completion sound after streaming completes
-      try {
-        const { execSync } = require('child_process');
-        execSync('afplay /System/Library/Sounds/Glass.aiff', { stdio: 'ignore' });
-      } catch (e) {
-        // Ignore sound errors
-      }
-    } else {
-      console.log("streaming response...1");
-      const result = await invokeModel(body);
-      res.json(result);
-      // Play completion sound after non-streaming response
-      try {
-        const { execSync } = require('child_process');
-        execSync('afplay /System/Library/Sounds/Glass.aiff', { stdio: 'ignore' });
-      } catch (e) {
-        // Ignore sound errors
-      }
-    }
+    const body = await withMemory(req.body as JsonObject, 'anthropic');
+    logger.info('anthropic request', { stream: body['stream'] === true, model: STATIC_MODEL_ID });
+    if (body['stream'] === true) await invokeModelStream(body, res);
+    else res.json(await invokeModel(body));
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error('Bedrock error:', message);
-    res.status(500).json({ type: 'error', error: { type: 'bedrock_error', message } });
+    sendError(res, err, 'anthropic');
   }
 });
 
-// ── Legacy completions → convert to chat/completions ─────────────────────────
+// Legacy completions: wrap the prompt as one user message.
 app.post('/v1/completions', async (req, res) => {
   try {
-    const body = req.body as Record<string, unknown>;
+    const body = req.body as JsonObject;
     const prompt = typeof body['prompt'] === 'string' ? body['prompt'] : '';
-    const chatBody = { ...body, messages: [{ role: 'user', content: prompt }] } as any;
-    const isStream = chatBody['stream'] === true;
-
-    console.log(`[${new Date().toISOString()}] legacy   ${isStream ? 'stream' : 'sync '} → ${STATIC_MODEL_ID}`);
-
-    if (isStream) {
-      const responseText = await invokeModelStreamOpenAI(chatBody, res);
-      // Play completion sound after streaming completes
-      try {
-        const { execSync } = require('child_process');
-        execSync('afplay /System/Library/Sounds/Glass.aiff', { stdio: 'ignore' });
-      } catch (e) {
-        // Ignore sound errors
-      }
-    } else {
-      const result = await invokeModelOpenAI(chatBody);
-      res.json(result);
-      // Play completion sound after non-streaming response
-      try {
-        const { execSync } = require('child_process');
-        execSync('afplay /System/Library/Sounds/Glass.aiff', { stdio: 'ignore' });
-      } catch (e) {
-        // Ignore sound errors
-      }
-    }
+    const chatBody: JsonObject = { ...body, messages: [{ role: 'user', content: prompt }] };
+    delete chatBody['prompt'];
+    if (chatBody['stream'] === true) await invokeModelStreamOpenAI(chatBody, res);
+    else res.json(await invokeModelOpenAI(chatBody));
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error('Bedrock error:', message);
-    res.status(500).json({ error: { message, type: 'bedrock_error', code: 500 } });
+    sendError(res, err, 'openai');
   }
 });
 
-// ── OpenAI chat/completions endpoint ─────────────────────────────────────────
 app.post('/v1/chat/completions', async (req, res) => {
   try {
-    const body = req.body as Record<string, unknown>;
-    const isStream = body['stream'] === true;
-
-    console.log(`[${new Date().toISOString()}] openai   ${isStream ? 'stream' : 'sync '} → ${STATIC_MODEL_ID} (client: ${req.ip})`);
-
-    if (isStream) {
-      const responseText = await invokeModelStreamOpenAI(body, res);
-      // Play completion sound after streaming completes
-      try {
-        const { execSync } = require('child_process');
-        execSync('afplay /System/Library/Sounds/Glass.aiff', { stdio: 'ignore' });
-      } catch (e) {
-        // Ignore sound errors
-      }
-    } else {
-      const result = await invokeModelOpenAI(body);
-      res.json(result);
-      // Play completion sound after non-streaming response
-      try {
-        const { execSync } = require('child_process');
-        execSync('afplay /System/Library/Sounds/Glass.aiff', { stdio: 'ignore' });
-      } catch (e) {
-        // Ignore sound errors
-      }
-    }
+    const body = await withMemory(req.body as JsonObject, 'openai');
+    logger.info('openai request', { stream: body['stream'] === true, model: STATIC_MODEL_ID });
+    if (body['stream'] === true) await invokeModelStreamOpenAI(body, res);
+    else res.json(await invokeModelOpenAI(body));
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error('Bedrock error:', message);
-    res.status(500).json({ error: { message, type: 'bedrock_error', code: 500 } });
+    sendError(res, err, 'openai');
   }
 });
 
@@ -175,34 +128,11 @@ function responsesApiToChatCompletions(body: Record<string, unknown>): Record<st
 
 app.post('/v1/responses', async (req, res) => {
   try {
-    const rawBody = req.body as Record<string, unknown>;
-    const body = responsesApiToChatCompletions(rawBody);
-    const isStream = body['stream'] === true;
-
-    console.log(`[${new Date().toISOString()}] responses ${isStream ? 'stream' : 'sync '} → ${STATIC_MODEL_ID} (client: ${req.ip})`);
-
-    if (isStream) {
-      const responseText = await invokeModelStreamOpenAI(body, res);
-      try {
-        const { execSync } = require('child_process');
-        execSync('afplay /System/Library/Sounds/Glass.aiff', { stdio: 'ignore' });
-      } catch (e) {
-        // Ignore sound errors
-      }
-    } else {
-      const result = await invokeModelOpenAI(body);
-      res.json(result);
-      try {
-        const { execSync } = require('child_process');
-        execSync('afplay /System/Library/Sounds/Glass.aiff', { stdio: 'ignore' });
-      } catch (e) {
-        // Ignore sound errors
-      }
-    }
+    const body = await withMemory(responsesApiToChatCompletions(req.body as JsonObject), 'openai');
+    if (body['stream'] === true) await invokeModelStreamOpenAI(body, res);
+    else res.json(await invokeModelOpenAI(body));
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error('Bedrock error:', message);
-    res.status(500).json({ error: { message, type: 'bedrock_error', code: 500 } });
+    sendError(res, err, 'openai');
   }
 });
 

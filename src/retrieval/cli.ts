@@ -1,3 +1,4 @@
+/* eslint-disable no-console -- command-line tool: output goes to the terminal */
 /**
  * CLI for Retrieval Service
  * 
@@ -12,7 +13,7 @@ import { Pool } from 'pg';
 import { VectorRetrievalService } from './vector-retrieval';
 import { BedrockEmbeddingProvider } from '../embedding/bedrock-provider';
 
-async function main() {
+async function main(): Promise<void> {
   const query = process.argv[2];
   
   if (!query) {
@@ -36,7 +37,7 @@ async function main() {
 
   // Use Bedrock Mantle embedding provider (via local proxy)
   const embeddingProvider = new BedrockEmbeddingProvider();
-  const embedFn = async (text: string) => embeddingProvider.embed(text);
+  const embedFn = (text: string): Promise<number[]> => embeddingProvider.embed(text);
 
   const retrievalService = new VectorRetrievalService(neo4jDriver, pgPool, embedFn);
 

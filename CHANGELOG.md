@@ -9,13 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (see docs/DESIGN_REVIEW.md)
+
+- Schema is now in the repository: versioned `migrations/` and `npm run migrate` (the folder was git-ignored, and the code depended on stored procedures that existed only locally).
+- Concurrent knowledge admission no longer fails: `INSERT ... ON CONFLICT DO NOTHING` replaces catching a unique violation inside an aborted transaction.
+- Evidence identity includes repository and type, so identical output from two repositories is no longer merged into one row.
+- Conversation facts are scoped per conversation (extractor v2); `go` is no longer matched as a language.
+- Replay verification re-hashes evidence and re-runs the extractors instead of re-reading support records.
+- Retrieval returns supporting evidence ids and last-seen time, can filter by repository, and orders ties deterministically.
+- Admission policy rejects passing test runs and clean diagnostics, as documented; storage is idempotent.
+- Full pipeline reads evidence through its provider instead of opening a hard-coded connection pool per item.
+- Canonical serialization rejects NaN/Infinity instead of coercing them to null.
+- The project compiles again (OpenAI embeddings use `fetch`, no SDK).
+- The proxy no longer blocks the event loop with a synchronous sound after each response, and no longer logs request bodies.
+
 ### Added
 
-- Multi-model routing support (planned)
-- Cost tracking dashboard (planned)
-- Request replay functionality (planned)
-- Prometheus metrics (planned)
-- OpenTelemetry support (planned)
+- Memory recall: with `MEMORY_RECALL=true` the proxy appends relevant stored facts to each request (time-boxed, fails open).
+- 27 unit and pipeline tests on in-memory PostgreSQL loaded with the real migrations; type-aware ESLint on the memory core.
+- CI: lint, typecheck and tests; migrations applied twice to real PostgreSQL 16; projection tests against Neo4j 5.
+
 
 ---
 

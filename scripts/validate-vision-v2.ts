@@ -187,8 +187,8 @@ async function validateVision(conversationPath: string) {
       };
       
       // Use PRODUCTION pipeline (normalizes, canonicalizes, validates, admits, stores)
-      const evidenceId = await admissionPipeline.process(collectorOutput);
-      evidenceIds.push(evidenceId);
+      const admission = await admissionPipeline.process(collectorOutput);
+      if (admission.admitted) evidenceIds.push(admission.evidenceId);
       
       if ((index + 1) % 10 === 0) {
         console.log(`  Processed ${index + 1}/${conversation.turns.length} turns`);

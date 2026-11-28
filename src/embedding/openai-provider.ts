@@ -1,45 +1,50 @@
 /**
- * OpenAI Embedding Provider
- * 
- * Model: text-embedding-3-small
- * Dimension: 1536
- * 
- * Cost: $0.02 per 1M tokens
- * Speed: ~1000 texts/sec
+ * OpenAI embedding provider (text-embedding-3-small, 1536 dimensions).
+ *
+ * Calls the REST API with `fetch` so the project carries no SDK dependency.
  */
 
-import OpenAI from 'openai';
-import { EmbeddingProvider } from './types';
+import { EmbeddingProvider, validateEmbedding } from './types';
+
+interface EmbeddingResponse {
+  data: Array<{ index: number; embedding: number[] }>;
+}
 
 export class OpenAIEmbeddingProvider implements EmbeddingProvider {
+  readonly name = 'openai-text-embedding-3-small';
   readonly model = 'text-embedding-3-small';
   readonly dimension = 1536;
 
-  private client: OpenAI;
-
-  constructor(apiKey?: string) {
-    this.client = new OpenAI({ apiKey: apiKey || process.env.OPENAI_API_KEY });
-  }
+  constructor(
+    private readonly apiKey: string | undefined = process.env.OPENAI_API_KEY,
+    private readonly baseUrl = process.env.OPENAI_BASE_URL ?? 'https://api.openai.com/v1',
+  ) {}
 
   async embed(text: string): Promise<number[]> {
-    const response = await this.client.embeddings.create({
-      model: this.model,
-      input: text
-    });
-
-    return response.data[0].embedding;
+    const [embedding] = await this.embedBatch([text]);
+    return embedding;
   }
 
   async embedBatch(texts: string[]): Promise<number[][]> {
     if (texts.length === 0) return [];
+    if (!this.apiKey) throw new Error('OPENAI_API_KEY is not configured');
 
-    const response = await this.client.embeddings.create({
-      model: this.model,
-      input: texts
+    const response = await fetch(`${this.baseUrl}/embeddings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
+      body: JSON.stringify({ model: this.model, input: texts }),
     });
+    if (!response.ok) {
+      throw new Error(`OpenAI embeddings error ${response.status}: ${await response.text()}`);
+    }
 
-    // Sort by index to ensure order matches input
-    const sorted = response.data.sort((a, b) => a.index - b.index);
-    return sorted.map(item => item.embedding);
+    const body = (await response.json()) as EmbeddingResponse;
+    // The API may return items out of order; `index` maps each back to its input.
+    const embeddings = [...body.data].sort((a, b) => a.index - b.index).map((item) => item.embedding);
+    if (embeddings.length !== texts.length) {
+      throw new Error(`OpenAI returned ${embeddings.length} embeddings for ${texts.length} inputs`);
+    }
+    for (const embedding of embeddings) validateEmbedding(embedding, this.dimension);
+    return embeddings;
   }
 }

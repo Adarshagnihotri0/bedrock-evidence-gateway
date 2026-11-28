@@ -18,11 +18,17 @@ export interface RetrievedKnowledge {
     createdAt?: Date;
     traceId?: string;
     hash?: string;  // Stable identifier for benchmarking
+    /** Most recent timestamp among supporting evidence: lets callers prefer fresh facts. */
+    lastSeen?: Date;
   };
 }
 
 export interface RetrievalOptions {
   limit?: number;
+  /** Only return knowledge supported by evidence from this repository. */
+  repository?: string;
+  /** Drop hits whose similarity score is below this value (0..1). */
+  minScore?: number;
 }
 
 export interface RetrievalService {

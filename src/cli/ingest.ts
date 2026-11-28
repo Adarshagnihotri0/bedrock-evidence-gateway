@@ -32,6 +32,7 @@ interface ConversationTurn {
 }
 
 interface ParsedConversation {
+  id?: string;
   title: string;
   turns: ConversationTurn[];
 }
@@ -261,6 +262,7 @@ async function main() {
           role: turn.role,
           message: turn.content,
           turnIndex: index,
+          conversationId: conversation.id ?? conversation.title,
           conversationTitle: conversation.title
         },
         metadata: {

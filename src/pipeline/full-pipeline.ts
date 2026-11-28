@@ -1,25 +1,21 @@
 /**
- * Full Pipeline: Evidence → Knowledge → Embeddings
- * 
- * Wires together all production components:
- * 1. EvidenceAdmissionPipeline (evidence storage)
- * 2. ExtractorRegistry (knowledge extraction)
- * 3. KnowledgeAdmissionPipeline (knowledge storage)
- * 4. Embedding backfill (vector embeddings)
+ * Full pipeline: collector output → evidence → extracted knowledge.
+ *
+ * Embeddings and the Neo4j projection are built afterwards from Postgres
+ * (scripts/embeddings-backfill.ts), so ingestion never depends on Neo4j being up.
  */
 
-import type { Pool } from 'pg';
-import type { Driver as Neo4jDriver } from 'neo4j-driver';
-import { EvidenceAdmissionPipeline, CollectorOutput } from './admission-pipeline';
+import { EvidenceAdmissionPipeline, type CollectorOutput, type NormalizedEvidence } from './admission-pipeline';
 import { ExtractorRegistry } from '../extractors/extractor-registry';
 import { KnowledgeAdmissionPipeline } from './knowledge-pipeline';
-import { PostgresKnowledgeProvider } from '../adapters/postgres-knowledge-provider';
-import { KnowledgeSupportProvider } from '../adapters/knowledge-support-provider';
+import type { PostgresKnowledgeProvider } from '../adapters/postgres-knowledge-provider';
+import type { KnowledgeSupportProvider } from '../adapters/knowledge-support-provider';
 import type { EvidenceProvider } from '../types/providers';
-import type { Evidence } from '../types/knowledge';
 
 export interface FullPipelineResult {
-  evidenceId: string;
+  /** Null when the admission policy rejected the evidence. */
+  evidenceId: string | null;
+  skippedReason?: string;
   knowledgeIds: string[];
   knowledgeCount: number;
   newKnowledgeCount: number;
@@ -29,132 +25,48 @@ export interface FullPipelineConfig {
   evidenceProvider: EvidenceProvider;
   knowledgeProvider: PostgresKnowledgeProvider;
   knowledgeSupportProvider: KnowledgeSupportProvider;
-  getRepositoryContext: () => Promise<any>;
-  getSessionContext: () => Promise<any>;
+  getRepositoryContext: () => Promise<NormalizedEvidence['provenance']['repository']>;
+  getSessionContext: () => Promise<NormalizedEvidence['provenance']['session']>;
+  extractorRegistry?: ExtractorRegistry;
 }
 
-/**
- * Complete pipeline from collection to knowledge extraction
- * 
- * Flow:
- * CollectorOutput → Evidence → Extract → Knowledge → Store
- */
 export class FullPipeline {
-  private evidencePipeline: EvidenceAdmissionPipeline;
-  private extractorRegistry: ExtractorRegistry;
-  private knowledgePipeline: KnowledgeAdmissionPipeline;
-  
+  private readonly evidencePipeline: EvidenceAdmissionPipeline;
+  private readonly evidenceProvider: EvidenceProvider;
+  private readonly extractorRegistry: ExtractorRegistry;
+  private readonly knowledgePipeline: KnowledgeAdmissionPipeline;
+
   constructor(config: FullPipelineConfig) {
+    this.evidenceProvider = config.evidenceProvider;
     this.evidencePipeline = new EvidenceAdmissionPipeline(
       config.evidenceProvider,
       config.getRepositoryContext,
-      config.getSessionContext
+      config.getSessionContext,
     );
-    
-    this.extractorRegistry = new ExtractorRegistry();
-    
-    this.knowledgePipeline = new KnowledgeAdmissionPipeline(
-      config.knowledgeProvider,
-      config.knowledgeSupportProvider
-    );
+    this.extractorRegistry = config.extractorRegistry ?? new ExtractorRegistry();
+    this.knowledgePipeline = new KnowledgeAdmissionPipeline(config.knowledgeProvider, config.knowledgeSupportProvider);
   }
-  
-  /**
-   * Process collector output through full pipeline
-   * 
-   * Steps:
-   * 1. Admit evidence (normalizes, validates, stores)
-   * 2. Load stored evidence from DB
-   * 3. Extract knowledge via all matching extractors
-   * 4. Admit each extracted knowledge
-   * 5. Return result with all IDs
-   */
+
   async process(collectorOutput: CollectorOutput): Promise<FullPipelineResult> {
-    // Step 1: Admit evidence
-    const evidenceId = await this.evidencePipeline.process(collectorOutput);
-    
-    // Step 2: Load stored evidence
-    const evidence = await this.loadEvidence(evidenceId);
-    
-    if (!evidence) {
-      throw new Error(`Failed to load evidence: ${evidenceId}`);
+    const admission = await this.evidencePipeline.process(collectorOutput);
+    if (!admission.admitted) {
+      return { evidenceId: null, skippedReason: admission.reason, knowledgeIds: [], knowledgeCount: 0, newKnowledgeCount: 0 };
     }
-    
-    // Step 3: Extract knowledge
-    const extractedKnowledge = this.extractorRegistry.extract(evidence);
-    
-    if (extractedKnowledge.length === 0) {
-      return {
-        evidenceId,
-        knowledgeIds: [],
-        knowledgeCount: 0,
-        newKnowledgeCount: 0
-      };
-    }
-    
-    // Step 4: Admit each extracted knowledge
-    const knowledgeResults = [];
-    let newCount = 0;
-    
-    for (const knowledge of extractedKnowledge) {
-      const result = await this.knowledgePipeline.process({
-        ...knowledge,
-        evidenceId
-      });
-      
-      knowledgeResults.push(result);
-      
-      if (result.isNew) {
-        newCount++;
-      }
-    }
-    
+
+    // Extract from the stored row, exactly as replay verification will.
+    const evidence = await this.evidenceProvider.get(admission.evidenceId);
+    if (!evidence) throw new Error(`Failed to load evidence ${admission.evidenceId}`);
+
+    const extracted = this.extractorRegistry.extract(evidence);
+    const results = await this.knowledgePipeline.processBatch(
+      extracted.map((knowledge) => ({ ...knowledge, evidenceId: evidence.id })),
+    );
+
     return {
-      evidenceId,
-      knowledgeIds: knowledgeResults.map(r => r.knowledgeId),
-      knowledgeCount: knowledgeResults.length,
-      newKnowledgeCount: newCount
+      evidenceId: evidence.id,
+      knowledgeIds: results.map((r) => r.knowledgeId),
+      knowledgeCount: results.length,
+      newKnowledgeCount: results.filter((r) => r.isNew).length,
     };
-  }
-  
-  /**
-   * Load stored evidence from database
-   */
-  private async loadEvidence(evidenceId: string): Promise<Evidence | null> {
-    // Use provider to load evidence
-    // Note: This requires provider to support getById
-    // For now, we'll query directly
-    // TODO: Add getById to EvidenceProvider interface
-    
-    const { Pool } = await import('pg');
-    const pg = new Pool({
-      database: 'bedrock_proxy',
-      user: process.env.PGUSER || 'adarshagnihotri'
-    });
-    
-    try {
-      const result = await pg.query(
-        'SELECT * FROM evidence WHERE id = $1',
-        [evidenceId]
-      );
-      
-      if (result.rows.length === 0) {
-        return null;
-      }
-      
-      const row = result.rows[0];
-      
-      return {
-        id: row.id,
-        type: row.type,
-        repository: row.repository,
-        content: row.content,
-        contentHash: row.content_hash,
-        timestamp: row.timestamp,
-        provenance: row.provenance
-      };
-    } finally {
-      await pg.end();
-    }
   }
 }

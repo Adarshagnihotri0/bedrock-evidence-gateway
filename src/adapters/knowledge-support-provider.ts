@@ -72,46 +72,55 @@ export class KnowledgeSupportProvider {
    * If caller needs ordering, they should request it explicitly
    */
   async getSupportingEvidence(knowledgeId: string): Promise<KnowledgeSupport[]> {
-    const { rows } = await this.pool.query(`
+    const { rows } = await this.pool.query<{
+      knowledge_id: string;
+      evidence_id: string;
+      confidence: number | string;
+      extractor_name: string | null;
+      extractor_version: number;
+      extracted_at: Date;
+    }>(`
       SELECT * FROM knowledge_support
       WHERE knowledge_id = $1
+      ORDER BY evidence_id
     `, [knowledgeId]);
     
     return rows.map(row => ({
       knowledgeId: row.knowledge_id,
       evidenceId: row.evidence_id,
-      confidence: parseFloat(row.confidence),
-      extractorName: row.extractor_name,
+      confidence: Number(row.confidence),
+      extractorName: row.extractor_name ?? undefined,
       extractorVersion: row.extractor_version,
       extractedAt: row.extracted_at
     }));
   }
   
-  /**
-   * Get knowledge count for evidence
-   * Returns how many knowledge facts this evidence supports
-   */
-  async getKnowledgeCountForEvidence(evidenceId: string): Promise<number> {
-    const { rows } = await this.pool.query<{ count: string }>(`
-      SELECT COUNT(*) as count
-      FROM knowledge_support
-      WHERE evidence_id = $1
-    `, [evidenceId]);
-    
-    return parseInt(rows[0].count, 10);
+  /** Number of evidence records supporting a knowledge fact. */
+  async getSupportCount(knowledgeId: string, client?: PoolClient): Promise<number> {
+    const executor = client ?? this.pool;
+    const { rows } = await executor.query<{ count: string }>(
+      'SELECT COUNT(*) AS count FROM knowledge_support WHERE knowledge_id = $1',
+      [knowledgeId],
+    );
+    return Number(rows[0]?.count ?? 0);
   }
-  
-  /**
-   * Check if evidence already supports a knowledge fact
-   */
-  async hasSupport(knowledgeId: string, evidenceId: string): Promise<boolean> {
-    const { rows } = await this.pool.query<{ exists: boolean }>(`
-      SELECT EXISTS (
-        SELECT 1 FROM knowledge_support
-        WHERE knowledge_id = $1 AND evidence_id = $2
-      ) as exists
-    `, [knowledgeId, evidenceId]);
-    
-    return rows[0].exists;
+
+  /** Number of knowledge facts a piece of evidence supports. */
+  async getKnowledgeCountForEvidence(evidenceId: string): Promise<number> {
+    const { rows } = await this.pool.query<{ count: string }>(
+      'SELECT COUNT(*) AS count FROM knowledge_support WHERE evidence_id = $1',
+      [evidenceId],
+    );
+    return Number(rows[0]?.count ?? 0);
+  }
+
+  /** True when this evidence already supports this knowledge. */
+  async hasSupport(knowledgeId: string, evidenceId: string, client?: PoolClient): Promise<boolean> {
+    const executor = client ?? this.pool;
+    const { rows } = await executor.query<{ found: boolean }>(
+      'SELECT EXISTS (SELECT 1 FROM knowledge_support WHERE knowledge_id = $1 AND evidence_id = $2) AS found',
+      [knowledgeId, evidenceId],
+    );
+    return rows[0]?.found === true;
   }
 }

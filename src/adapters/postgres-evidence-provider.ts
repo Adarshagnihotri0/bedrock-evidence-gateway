@@ -1,273 +1,140 @@
 /**
- * PostgreSQL Evidence Provider
- * 
- * Production implementation of EvidenceProvider interface.
- * Stores evidence in PostgreSQL with automatic deduplication.
- * 
- * Architecture:
- * - Uses JSONB for flexible content storage
- * - SHA-256 content hashing for deduplication
- * - Provenance tracking for every evidence
- * - Indexed for fast queries
+ * PostgreSQL evidence provider. Schema: migrations/001_evidence.sql.
+ *
+ * Evidence is content-addressed: `content_hash` is UNIQUE, and storing evidence that
+ * already exists returns the existing row's id instead of creating a duplicate.
  */
 
+import type { Pool } from 'pg';
 import type { EvidenceProvider } from '../types/providers';
 import type { Evidence } from '../types/knowledge';
-import { Pool, QueryResult } from 'pg';
-import { createHash } from 'crypto';
+
+interface EvidenceRow {
+  id: string;
+  type: Evidence['type'];
+  repository: string;
+  content: unknown;
+  content_hash: string;
+  timestamp: Date | string;
+  provenance: unknown;
+}
+
+const SHA256_HEX = /^[a-f0-9]{64}$/;
+
+function rowToEvidence(row: EvidenceRow): Evidence {
+  return {
+    id: row.id,
+    type: row.type,
+    repository: row.repository,
+    content: typeof row.content === 'string' ? JSON.parse(row.content) : row.content,
+    contentHash: row.content_hash.trim(),
+    timestamp: new Date(row.timestamp),
+    provenance: (typeof row.provenance === 'string' ? JSON.parse(row.provenance) : row.provenance) as Evidence['provenance'],
+  };
+}
 
 export class PostgresEvidenceProvider implements EvidenceProvider {
   constructor(private pool: Pool) {}
 
-  /**
-   * Store evidence with automatic deduplication
-   * Returns existing ID if duplicate, new ID otherwise
-   */
+  /** Store evidence idempotently; returns the id of the new or already-existing row. */
   async store(evidence: Omit<Evidence, 'id'>): Promise<string> {
-    const client = await this.pool.connect();
-    
-    try {
-      // Use provided hash (computed by pipeline)
-      // DO NOT recalculate - hash is already canonical
-      const contentHash = evidence.contentHash;
-      
-      // Verify hash length
-      if (contentHash.length !== 64) {
-        throw new Error(`Invalid hash length: ${contentHash.length} (expected 64 for SHA-256)`);
-      }
-      
-      // Call stored procedure (handles deduplication)
-      const result = await client.query<{
-        insert_evidence: string;
-      }>(
-        `SELECT insert_evidence($1, $2, $3, $4, $5, $6) as insert_evidence`,
-        [
-          evidence.type,
-          evidence.repository,
-          JSON.stringify(evidence.content),
-          contentHash,
-          JSON.stringify(evidence.provenance),
-          evidence.timestamp
-        ]
-      );
-      
-      return result.rows[0].insert_evidence;
-    } finally {
-      client.release();
+    if (!SHA256_HEX.test(evidence.contentHash)) {
+      throw new Error(`Invalid content hash: expected 64 lowercase hex characters`);
     }
-  }
 
-  /**
-   * Retrieve evidence by ID
-   */
-  async get(id: string): Promise<Evidence | null> {
-    const result = await this.pool.query<{
-      id: string;
-      type: Evidence['type'];
-      repository: string;
-      content: any;
-      content_hash: string;
-      timestamp: Date;
-      provenance: any;
-    }>(
-      'SELECT * FROM evidence WHERE id = $1',
-      [id]
+    const inserted = await this.pool.query<{ id: string }>(
+      `INSERT INTO evidence (type, repository, content, content_hash, provenance, timestamp)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (content_hash) DO NOTHING
+       RETURNING id`,
+      [
+        evidence.type,
+        evidence.repository,
+        JSON.stringify(evidence.content),
+        evidence.contentHash,
+        JSON.stringify(evidence.provenance),
+        evidence.timestamp,
+      ],
     );
-    
-    if (result.rows.length === 0) {
-      return null;
-    }
-    
-    return this.rowToEvidence(result.rows[0]);
+    if (inserted.rows[0]) return inserted.rows[0].id;
+
+    // Conflict: the evidence was already stored (possibly by a concurrent writer).
+    const existing = await this.pool.query<{ id: string }>('SELECT id FROM evidence WHERE content_hash = $1', [
+      evidence.contentHash,
+    ]);
+    if (!existing.rows[0]) throw new Error('evidence insert conflicted but no existing row was found');
+    return existing.rows[0].id;
   }
 
-  /**
-   * Query evidence by repository and type
-   */
-  async query(params: {
-    repository: string;
-    type?: Evidence['type'];
-    since?: Date;
-    limit?: number;
-  }): Promise<Evidence[]> {
-    let query = 'SELECT * FROM evidence WHERE repository = $1';
-    const values: any[] = [params.repository];
-    let paramIndex = 2;
-    
+  async get(id: string): Promise<Evidence | null> {
+    const result = await this.pool.query<EvidenceRow>('SELECT * FROM evidence WHERE id = $1', [id]);
+    return result.rows[0] ? rowToEvidence(result.rows[0]) : null;
+  }
+
+  async query(params: { repository: string; type?: Evidence['type']; since?: Date; limit?: number }): Promise<Evidence[]> {
+    const conditions = ['repository = $1'];
+    const values: unknown[] = [params.repository];
     if (params.type) {
-      query += ` AND type = $${paramIndex}`;
       values.push(params.type);
-      paramIndex++;
+      conditions.push(`type = $${values.length}`);
     }
-    
     if (params.since) {
-      query += ` AND timestamp >= $${paramIndex}`;
       values.push(params.since);
-      paramIndex++;
+      conditions.push(`timestamp >= $${values.length}`);
     }
-    
-    query += ' ORDER BY timestamp DESC';
-    
+    let sql = `SELECT * FROM evidence WHERE ${conditions.join(' AND ')} ORDER BY timestamp DESC, id`;
     if (params.limit) {
-      query += ` LIMIT $${paramIndex}`;
       values.push(params.limit);
+      sql += ` LIMIT $${values.length}`;
     }
-    
-    const result = await this.pool.query(query, values);
-    
-    return result.rows.map(row => this.rowToEvidence(row));
+    const result = await this.pool.query<EvidenceRow>(sql, values);
+    return result.rows.map(rowToEvidence);
   }
 
-  /**
-   * Get all evidence by IDs (used for knowledge validation)
-   */
   async getAll(ids: string[]): Promise<Evidence[]> {
     if (ids.length === 0) return [];
-    
-    const result = await this.pool.query(
-      'SELECT * FROM evidence WHERE id = ANY($1)',
-      [ids]
-    );
-    
-    return result.rows.map(row => this.rowToEvidence(row));
+    const unique = [...new Set(ids)];
+    const placeholders = unique.map((_id, index) => `$${index + 1}`).join(', ');
+    const result = await this.pool.query<EvidenceRow>(`SELECT * FROM evidence WHERE id IN (${placeholders})`, unique);
+    return result.rows.map(rowToEvidence);
   }
 
-  /**
-   * Check if evidence with this content hash exists
-   */
   async exists(contentHash: string): Promise<boolean> {
-    const result = await this.pool.query(
-      'SELECT evidence_exists($1) as exists',
-      [contentHash]
+    const result = await this.pool.query<{ found: boolean }>(
+      'SELECT EXISTS (SELECT 1 FROM evidence WHERE content_hash = $1) AS found',
+      [contentHash],
     );
-    
-    return result.rows[0].exists;
+    return result.rows[0]?.found === true;
   }
 
-  /**
-   * Get statistics about evidence storage
-   */
-  async getStats(repository?: string): Promise<{
-    totalCount: number;
-    uniqueCount: number;
-    duplicateCount: number;
-    byType: Record<string, number>;
-  }> {
-    if (repository) {
-      const result = await this.pool.query(`
-        SELECT 
-          COUNT(*) as total_count,
-          COUNT(DISTINCT content_hash) as unique_count,
-          type,
-          COUNT(*) as type_count
-        FROM evidence
-        WHERE repository = $1
-        GROUP BY type, grouping sets ((type), ())
-      `, [repository]);
-      
-      const stats: any = {
-        totalCount: 0,
-        uniqueCount: 0,
-        duplicateCount: 0,
-        byType: {}
-      };
-      
-      for (const row of result.rows) {
-        if (row.type === null) {
-          stats.totalCount = parseInt(row.total_count);
-          stats.uniqueCount = parseInt(row.unique_count);
-          stats.duplicateCount = stats.totalCount - stats.uniqueCount;
-        } else {
-          stats.byType[row.type] = parseInt(row.type_count);
-        }
-      }
-      
-      return stats;
-    }
-    
-    // Global stats
-    const result = await this.pool.query(`
-      SELECT 
-        COUNT(*) as total_count,
-        COUNT(DISTINCT content_hash) as unique_count,
-        type,
-        COUNT(*) as type_count
-      FROM evidence
-      GROUP BY type, grouping sets ((type), ())
-    `);
-    
-    const stats: any = {
-      totalCount: 0,
-      uniqueCount: 0,
-      duplicateCount: 0,
-      byType: {}
-    };
-    
+  async getStats(repository?: string): Promise<{ totalCount: number; byType: Record<string, number> }> {
+    const result = repository
+      ? await this.pool.query<{ type: string; count: string }>(
+          'SELECT type, COUNT(*) AS count FROM evidence WHERE repository = $1 GROUP BY type',
+          [repository],
+        )
+      : await this.pool.query<{ type: string; count: string }>('SELECT type, COUNT(*) AS count FROM evidence GROUP BY type');
+    const byType: Record<string, number> = {};
+    let totalCount = 0;
     for (const row of result.rows) {
-      if (row.type === null) {
-        stats.totalCount = parseInt(row.total_count);
-        stats.uniqueCount = parseInt(row.unique_count);
-        stats.duplicateCount = stats.totalCount - stats.uniqueCount;
-      } else {
-        stats.byType[row.type] = parseInt(row.type_count);
-      }
+      byType[row.type] = Number(row.count);
+      totalCount += Number(row.count);
     }
-    
-    return stats;
+    return { totalCount, byType };
   }
 
   /**
-   * Get duplicate evidence (for monitoring)
-   */
-  async getDuplicates(limit: number = 100): Promise<Array<{
-    contentHash: string;
-    count: number;
-    evidenceIds: string[];
-  }>> {
-    const result = await this.pool.query(
-      'SELECT * FROM evidence_duplicates LIMIT $1',
-      [limit]
-    );
-    
-    return result.rows.map(row => ({
-      contentHash: row.content_hash,
-      count: parseInt(row.duplicate_count),
-      evidenceIds: row.evidence_ids
-    }));
-  }
-
-  /**
-   * Clean up old evidence (for lifecycle management)
+   * Delete evidence older than `days` that no knowledge relies on. Evidence that supports
+   * knowledge is kept: deleting it would break provenance and replay.
    */
   async pruneOlderThan(days: number): Promise<number> {
     const result = await this.pool.query(
-      'DELETE FROM evidence WHERE timestamp < NOW() - INTERVAL \'1 day\' * $1',
-      [days]
+      `DELETE FROM evidence e
+       WHERE e.timestamp < NOW() - INTERVAL '1 day' * $1
+         AND NOT EXISTS (SELECT 1 FROM knowledge_support s WHERE s.evidence_id = e.id)
+         AND NOT EXISTS (SELECT 1 FROM knowledge k WHERE k.evidence_id = e.id)`,
+      [days],
     );
-    
-    return result.rowCount || 0;
-  }
-
-  /**
-   * Calculate SHA-256 hash of content
-   */
-  private hashContent(content: any): string {
-    const contentString = JSON.stringify(content, Object.keys(content).sort());
-    return createHash('sha256').update(contentString).digest('hex');
-  }
-
-  /**
-   * Convert database row to Evidence object
-   */
-  private rowToEvidence(row: any): Evidence {
-    return {
-      id: row.id,
-      type: row.type,
-      repository: row.repository,
-      content: typeof row.content === 'string' ? JSON.parse(row.content) : row.content,
-      contentHash: row.content_hash,
-      timestamp: new Date(row.timestamp),
-      provenance: typeof row.provenance === 'string' ? JSON.parse(row.provenance) : row.provenance
-    };
+    return result.rowCount ?? 0;
   }
 }
