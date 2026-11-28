@@ -11,7 +11,7 @@ Bedrock-proxy depends on external repositories that are not visible in single-re
 ## Dependency 1: Canonical Serialization Protocol
 
 **Repository:** `canonical-protocol`  
-**Location:** `/Users/adarshagnihotri/Desktop/Projects/whyAI references/canonical-protocol/`  
+**Location:** `<path-to-project> references/canonical-protocol/`  
 **Type:** **Specification Repository** (not npm package)  
 **Purpose:** Defines deterministic, cross-language canonical serialization via RFC-0001
 

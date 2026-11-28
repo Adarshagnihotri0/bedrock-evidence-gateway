@@ -21,3 +21,4 @@ docs/images/diagram*.png
 docs-health.json
 docs-health.sarif.json
 .docs-health-trends.json
+docs-health-report.txt

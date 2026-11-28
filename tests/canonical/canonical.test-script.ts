@@ -82,7 +82,8 @@ function runTest(vector: TestVector): { pass: boolean; message: string } {
 }
 
 // Load and run tests
-const vectorsPath = '/Users/adarshagnihotri/Desktop/Projects/whyAI references/canonical-protocol/test-vectors/serialization/';
+// Point CANONICAL_VECTORS_DIR at canonical-protocol/test-vectors/serialization
+const vectorsPath = process.env.CANONICAL_VECTORS_DIR ?? path.resolve(__dirname, '../../../canonical-protocol/test-vectors/serialization');
 
 const files = fs.readdirSync(vectorsPath)
   .filter(f => f.endsWith('.json') && f.startsWith('SER-'));

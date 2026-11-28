@@ -16,7 +16,7 @@ Phase 1 is now frozen. No further modifications without explicit versioning.
 Evidence must be reproducibly serializable and content-addressable. Building a custom protocol introduces risk of non-determinism and lacks independent verification.
 
 ### Decision
-Consume canonical protocol from `/Users/adarshagnihotri/Desktop/Projects/whyAI references/canonical-protocol/protocol/rfc/Documents/2026-07-05_RFC-0001-canonical-serialization-protocol.md`
+Consume canonical protocol from `<path-to-project> references/canonical-protocol/protocol/rfc/Documents/2026-07-05_RFC-0001-canonical-serialization-protocol.md`
 
 ### Invariants Adopted
 - **INV-001**: Content-Addressable Storage - SHA-256 hash uniquely identifies evidence

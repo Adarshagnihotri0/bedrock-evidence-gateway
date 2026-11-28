@@ -13,8 +13,8 @@ echo ""
 
 # Get the directory where this script is located
 SCRIPT_DIR="$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )"
-PROXY_DIR="$(dirname "$(dirname "$SCRIPT_DIR"))"
-MEMORY_DIR="/Users/adarshagnihotri/workspace/project/415bbbcd111a4a15ae5a9785d35276ef"
+PROXY_DIR="$(dirname "$(dirname "$(dirname "$SCRIPT_DIR")")")"
+MEMORY_DIR="${MEMORY_DIR:-$PROXY_DIR/.memory}"
 
 cd "$PROXY_DIR"
 

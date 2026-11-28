@@ -1,7 +1,7 @@
 # Canonical Protocol Integration
 
 ## Source
-- **Repository**: `/Users/adarshagnihotri/Desktop/Projects/whyAI references/canonical-protocol`
+- **Repository**: `<path-to-project> references/canonical-protocol`
 - **RFC**: RFC-0001: Canonical Serialization Protocol
 - **Status**: Draft (has undecided decisions)
 
@@ -57,4 +57,4 @@ Until canonical protocol is finalized, we use:
 The canonical protocol repository has 95 test vectors with 1200+ target.
 We should use these for conformance testing once integrated.
 
-See: `/Users/adarshagnihotri/Desktop/Projects/whyAI references/canonical-protocol/test-vectors/`
+See: `<path-to-project> references/canonical-protocol/test-vectors/`

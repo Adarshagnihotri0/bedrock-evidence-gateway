@@ -299,14 +299,14 @@ Persistent AI memory for conversation context
 
 ### Integration Type
 - **Protocol:** HTTP health checks + Docker orchestration
-- **Location:** `/Users/adarshagnihotri/workspace/project/415bbbcd111a4a15ae5a9785d35276ef`
+- **Location:** `<path-to-project>`
 
 ### Configuration
 **Hardcoded Paths:**
 ```javascript
 // scripts/memory-hook.js
-const MEMORY_DIR = '/Users/adarshagnihotri/workspace/project/415bbbcd111a4a15ae5a9785d35276ef';
-const AIFLOW_DIR = '/Users/adarshagnihotri/aiFlow/future/mcp1.0.0';
+const MEMORY_DIR = '<path-to-project>';
+const AIFLOW_DIR = '<path-to-project>';
 ```
 
 ### Code Location

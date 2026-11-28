@@ -1,7 +1,7 @@
 #!/bin/bash
 # Start Bedrock Proxy as lightweight background process
 
-cd /Users/adarshagnihotri/Desktop/bedrock-proxy
+cd "$(dirname "$0")"/../..
 
 # Check if already running
 if pgrep -f "ts-node.*src/index.ts" > /dev/null; then

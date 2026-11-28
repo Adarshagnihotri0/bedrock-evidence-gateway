@@ -3,7 +3,7 @@
 
 **Date:** 2026-07-18  
 **Auditor:** Principal Software Architect  
-**Repository:** `/Users/adarshagnihotri/Desktop/bedrock-proxy`
+**Repository:** `<path-to-project>`
 
 ---
 

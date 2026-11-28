@@ -28,7 +28,7 @@
 
 ### Canonical Protocol RFC-0001
 
-**Source**: `/Users/adarshagnihotri/Desktop/Projects/whyAI references/canonical-protocol/protocol/rfc/Documents/2026-07-05_RFC-0001-canonical-serialization-protocol.md`
+**Source**: `<path-to-project> references/canonical-protocol/protocol/rfc/Documents/2026-07-05_RFC-0001-canonical-serialization-protocol.md`
 
 **Integration**:
 - Invariants: INV-001, INV-002, INV-003

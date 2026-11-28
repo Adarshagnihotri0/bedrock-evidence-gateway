@@ -17,7 +17,7 @@
     "validate:vision": "ts-node scripts/validate-vision-v2.ts",
     "ingest": "ts-node src/cli/ingest.ts",
     "verify:audit": "ts-node scripts/verify-audit.ts",
-    "test:canonical": "ts-node scratch/canonical-test.ts",
+    "test:canonical": "ts-node tests/canonical/canonical.test-script.ts",
     "docs:health": "node scripts/docs-health.js"
   },
   "dependencies": {

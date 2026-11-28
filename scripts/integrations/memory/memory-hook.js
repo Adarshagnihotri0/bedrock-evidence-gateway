@@ -8,8 +8,9 @@
 const { execSync } = require('child_process');
 const http = require('http');
 
-const MEMORY_DIR = '/Users/adarshagnihotri/workspace/project/415bbbcd111a4a15ae5a9785d35276ef';
-const PROXY_DIR = '/Users/adarshagnihotri/Desktop/bedrock-proxy';
+const path = require('path');
+const MEMORY_DIR = process.env.MEMORY_DIR || path.join(process.cwd(), '.memory');
+const PROXY_DIR = process.env.PROXY_DIR || path.resolve(__dirname, '../../..');
 
 function log(message) {
   console.log(`[Memory System] ${message}`);

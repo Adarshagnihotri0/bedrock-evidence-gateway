@@ -174,6 +174,6 @@ Stable design shows: no architectural changes needed after a month of use.
 ---
 
 **See also:**
-- Docs: `docs/engineering-rigor-prompt.md` (training guide)
+- Docs: engineering-rigor prompt (retired)
 - History: `archive/governance-evolution/` (v1-v4 evolution)
 - Code: `scripts/docs-health.js` (implementation)

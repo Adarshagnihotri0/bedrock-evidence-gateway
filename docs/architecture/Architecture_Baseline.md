@@ -205,7 +205,7 @@ import Redis from 'ioredis';
 
 ### 5. Memory System (Graphiti/Neo4j)
 **Type:** External process monitoring  
-**Location:** `/Users/adarshagnihotri/workspace/project/415bbbcd111a4a15ae5a9785d35276ef`  
+**Location:** `<path-to-project>`  
 
 **Integration Point:** `scripts/memory-hook.js` (called from `src/index.ts`)
 ```typescript

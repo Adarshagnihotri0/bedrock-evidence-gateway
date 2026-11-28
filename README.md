@@ -1,414 +1,83 @@
-# Bedrock Proxy
+# Agent Memory: evidence → knowledge → retrieval
 
-<p align="center">
-  <strong>OpenAI & Anthropic compatible proxy for AWS Bedrock Mantle.</strong>
-</p>
-
-<p align="center">
-  Run existing AI applications on AWS Bedrock without changing your code.
-</p>
-
-<p align="center">
-  <img src="docs/images/architecture.svg" alt="Architecture" width="600">
-</p>
-
----
-
-## Project Status
-
-**Phase 1: Evidence Layer** - ✅ FROZEN (2026-07-18)
-
-- **Version**: 1.0.0
-- **Verification**: 13/13 tests passed
-- **Documentation**: [`docs/architecture/phase1/`](./docs/architecture/phase1/)
-
-Phase 1 provides:
-- Canonical evidence serialization (RFC-0001 compliant)
-- Content-addressable storage (SHA-256)
-- Comprehensive provenance tracking
-- PostgreSQL storage with JSONB
-- Global deduplication
-- 10 evidence types supported
-
-**Phase 2: Knowledge Extraction** - 🔄 In Progress
-
-Building on Phase 1 foundation to extract knowledge from evidence.
-
----
-
-## Overview
-
-Bedrock Proxy is a lightweight compatibility layer that translates OpenAI and Anthropic API requests into AWS Bedrock Mantle requests.
-
-Instead of modifying your applications, simply point your existing SDKs to this proxy.
-
-It also provides optional integrations for persistent memory, execution tracing, caching, monitoring, and observability.
-
----
-
-## Features
-
-| Feature | Description |
-|---------|-------------|
-| OpenAI Compatible | Supports `/v1/chat/completions` |
-| Anthropic Compatible | Supports `/v1/messages` |
-| AWS Bedrock Mantle | Enterprise model hosting |
-| Streaming | Real-time response streaming |
-| Graphiti Memory | Long-term AI memory (optional) |
-| PostgreSQL | Execution history (optional) |
-| Redis | Response caching (optional) |
-| Telegram | Monitoring & notifications (optional) |
-| Health Checks | `/health`, `/ready`, `/alive` endpoints |
-| TypeScript | Fully typed codebase |
-| **Evidence Layer** | **Content-addressable evidence storage (Phase 1)** |
-
----
-
-## Architecture
-
-```text
-                         AI Applications
-                     (OpenAI SDK / Claude SDK)
-
-                              │
-                              │
-                              ▼
-
-                    ┌─────────────────────┐
-                    │    Bedrock Proxy    │
-                    ├─────────────────────┤
-                    │ Request Validation  │
-                    │ Authentication      │
-                    │ Model Translation   │
-                    │ Streaming           │
-                    │ Memory Integration  │
-                    │ Logging             │
-                    └──────────┬──────────┘
-                               │
-                               ▼
-
-                      AWS Bedrock Mantle
-                               │
-                               ▼
-
-                          Foundation Models
-                            (GLM, Claude)
-```
-
----
-
-## Why Use This?
-
-Most AI tooling today assumes OpenAI or Anthropic APIs.
-
-AWS Bedrock provides enterprise-grade model hosting, but many applications don't support it natively.
-
-Bedrock Proxy bridges that gap.
-
-Your applications continue using familiar APIs while every request is transparently routed through AWS Bedrock.
-
----
-
-## Supported APIs
-
-### OpenAI
+**Long-term memory for AI coding agents, built so that memory is reproducible.** Every agent session already leaves evidence behind: git diffs, terminal output, test results, conversation turns. This project turns that evidence into deduplicated, content-addressed knowledge and retrieves it by meaning in later sessions. It sits behind an Anthropic/OpenAI-compatible Bedrock proxy so agents get memory without changing anything.
 
 ```
-POST /v1/chat/completions
+ agent session
+      │  (proxy: /v1/messages, /v1/chat/completions → AWS Bedrock)
+      ▼
+┌──────────────┐   ┌──────────────────┐   ┌───────────────────┐   ┌──────────────────┐
+│  Collectors  │──►│ Evidence layer   │──►│ Knowledge layer   │──►│ Projection layer │
+│ git, terminal│   │ canonical JSON,  │   │ extractors →      │   │ embeddings →     │
+│ tests, chat  │   │ SHA-256 identity,│   │ (type, subject,   │   │ Neo4j vector     │
+│              │   │ provenance, PG   │   │ predicate, object)│   │ index            │
+└──────────────┘   └──────────────────┘   └───────────────────┘   └────────┬─────────┘
+                                                                           │
+                                              query → embed → vector search → hydrate from Postgres
 ```
 
-Compatible with:
+## The problem
 
-- OpenAI SDK
-- LangChain
-- OpenHands
-- Continue.dev
-- RooCode
-- Cursor
-- Cline
-- Any OpenAI-compatible client
+Agents start every session from zero. Vector-only memory answers "what text looks similar", not "what do we know about `AuthService`". A memory that can't be replayed can't be trusted: if re-running ingestion gives different results, you can't tell a regression from noise.
 
-### Anthropic
+## Approach
 
-```
-POST /v1/messages
-```
+The system is built in layers. Each layer is **frozen** behind written invariants before the next one starts.
 
-Compatible with Claude SDK clients.
+| Layer | Guarantees | Docs |
+|---|---|---|
+| **1. Evidence** (frozen) | Canonical serialization (RFC-0001, cross-language test vectors) · SHA-256 content addressing · global dedup · full provenance · 10 evidence types in Postgres JSONB | [`docs/architecture/phase1`](docs/architecture/phase1) |
+| **2. Knowledge** (frozen) | Knowledge identity = `SHA256(canonical(type, subject, predicate, object))`; confidence and context are metadata, never identity · deterministic ordering · byte-for-byte replay (invariants K1–K14) | [`docs/architecture/phase2`](docs/architecture/phase2) |
+| **3. Projection** (in progress) | Embeddings (Bedrock, OpenAI or a deterministic mock) projected into a Neo4j vector index; Postgres stays the source of truth (invariants G1–G8) | [`docs/architecture/phase3`](docs/architecture/phase3) |
 
----
+## Design decisions
 
-## Quick Start
+- **One hasher, one canonical form.** `src/pipeline/knowledge-hasher.ts` is the only place identity is computed. Pipeline, replay, tests and verification all call it, so they can't drift apart.
+- **Postgres is truth, Neo4j is a projection.** The graph can be dropped and rebuilt from Postgres at any time. Retrieval hydrates results from Postgres, so a stale index can't return stale content.
+- **Retrieval is deliberately dumb.** `VectorRetrievalService` runs query → embed → vector search → hydrate, with no ranking heuristics and no LLM. Ranking changes are measured against that baseline, not guessed.
+- **Measure before tuning.** `evaluation/` has a graded relevance corpus (grade 1–3 per document, stable hashes that survive rebuilds). `npm run evaluate:retrieval-v2` reports Recall@1/5/10, MRR and NDCG from the same ground truth.
+- **Providers behind interfaces.** Evidence, knowledge and embedding providers are swappable (`src/adapters/`, `src/embedding/`), with fake implementations for tests.
 
-### Clone
+## Run it
+
+Requires Node 20+, Postgres, Neo4j 5 (for retrieval) and AWS Bedrock access.
 
 ```bash
-git clone https://github.com/<username>/bedrock-proxy.git
-cd bedrock-proxy
+cp .env.example .env          # AWS_REGION, BEDROCK_MANTLE_API_KEY, DATABASE_URL, NEO4J_*
+npm ci
+npm run build && npm start    # proxy on $PORT (default 3000)
+
+npm run ingest                # collect evidence → extract knowledge
+npx ts-node scripts/create-vector-index.ts
+npx ts-node scripts/embeddings-backfill.ts
+npm run evaluate:retrieval-v2 # retrieval metrics against the corpus
 ```
 
-### Install
+## Tests and verification
 
 ```bash
-npm install
+npm test                      # jest: projection layer
+npm run test:canonical        # canonical serialization vs. RFC-0001 vectors (set CANONICAL_VECTORS_DIR)
+npm run verify:audit          # re-checks audit findings against the code
+npm run docs:health           # docs link/structure checks (also runs in CI)
 ```
 
-### Configure
-
-```bash
-cp .env.example .env
-```
-
-Example `.env`:
-
-```env
-BEDROCK_MANTLE_API_KEY=xxxxxxxx
-AWS_REGION=us-east-1
-PORT=3000
-```
-
-### Start
-
-Development:
-
-```bash
-npm run dev
-```
-
-Production:
-
-```bash
-npm run build
-npm start
-```
-
----
-
-## Health Check
-
-```bash
-curl http://localhost:3000/health
-```
-
-Response:
-
-```json
-{
-  "status": "healthy"
-}
-```
-
----
-
-## Example Usage
-
-### OpenAI SDK
-
-```typescript
-import OpenAI from "openai";
-
-const client = new OpenAI({
-    apiKey: "dummy",
-    baseURL: "http://localhost:3000/v1"
-});
-
-const response = await client.chat.completions.create({
-    model: "glm-5",
-    messages: [
-        { role: "user", content: "Hello" }
-    ]
-});
-```
-
-### curl
-
-```bash
-curl -X POST http://localhost:3000/v1/chat/completions \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer test" \
-  -d '{"model": "zai.glm-5", "messages": [{"role": "user", "content": "hello"}], "max_tokens": 100}'
-```
-
-No application code changes are required besides updating the base URL.
-
----
-
-## Optional Integrations
-
-### Graphiti
-
-Persistent long-term memory:
-
-- Repository knowledge
-- Semantic search
-- Entity extraction
-- Relationship tracking
-
-Set `ENABLE_MEMORY_INTEGRATION=true` in environment.
-
-### PostgreSQL
-
-Stores:
-
-- Request history
-- Execution traces
-- Analytics
-- Audit logs
-
-Set `DATABASE_URL=postgresql://...` in environment.
-
-### Redis
-
-Provides:
-
-- Response caching
-- Session storage
-- Rate limiting
-
-Set `REDIS_URL=redis://...` in environment.
-
-### Telegram
-
-Receive:
-
-- Startup notifications
-- Crash alerts
-- Health reports
-
-Set `TELEGRAM_ENABLED=true` and `TELEGRAM_BOT_TOKEN` in environment.
-
----
-
-## Project Structure
+## Layout
 
 ```
-bedrock-proxy/
-├── src/
-│   ├── index.ts          # Entry point
-│   ├── server.ts         # Express routes
-│   ├── bedrock.ts        # Bedrock integration
-│   ├── adapters.ts       # Model adapters
-│   ├── telegram-polling.ts
-│   ├── db/               # Database layer
-│   ├── middleware/       # Request middleware
-│   ├── services/         # Business logic
-│   ├── types/            # TypeScript types
-│   └── utils/            # Utilities
-├── migrations/           # SQL migrations
-├── scripts/              # Operational scripts
-├── docs/                 # Documentation
-└── archive/              # Historical docs
+src/
+  server.ts, bedrock.ts, adapters.ts   Anthropic/OpenAI-compatible proxy to Bedrock
+  evidence/                            git, terminal and test collectors
+  pipeline/                            admission, knowledge extraction, hashing, ordering
+  extractors/                          conversation and terminal-output extractors
+  embedding/                           Bedrock / OpenAI / mock embedding providers
+  projection/                          Neo4j backend
+  retrieval/                           vector retrieval service + CLI
+evaluation/                            graded retrieval corpus
+docs/architecture/                     per-phase design, ADRs and invariants
+docs/journal/                          dated engineering notes from each phase
 ```
 
----
+## Status
 
-## Configuration
-
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `BEDROCK_MANTLE_API_KEY` | Yes | AWS Bedrock API key |
-| `AWS_REGION` | Yes | AWS region |
-| `PORT` | No | Server port (default: 3000) |
-| `DATABASE_URL` | No | PostgreSQL connection string |
-| `REDIS_URL` | No | Redis connection string |
-| `TELEGRAM_ENABLED` | No | Enable Telegram notifications |
-| `TELEGRAM_BOT_TOKEN` | No | Telegram bot token |
-| `TELEGRAM_CHAT_ID` | No | Telegram chat ID |
-| `ENABLE_MEMORY_INTEGRATION` | No | Enable Graphiti memory |
-
----
-
-## Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/ready` | GET | Readiness probe |
-| `/alive` | GET | Liveness probe |
-| `/v1/chat/completions` | POST | OpenAI-compatible chat |
-| `/v1/messages` | POST | Anthropic-compatible messages |
-| `/v1/models` | GET | List available models |
-
----
-
-## Development
-
-```bash
-# Run in development mode
-npm run dev
-
-# Build for production
-npm run build
-
-# Run linter
-npm run lint
-
-# Run tests
-npm test
-```
-
----
-
-## Deployment
-
-### Docker
-
-```bash
-docker build -t bedrock-proxy .
-docker run -p 3000:3000 bedrock-proxy
-```
-
-### Docker Compose
-
-```yaml
-version: '3.8'
-services:
-  bedrock-proxy:
-    build: .
-    ports:
-      - "3000:3000"
-    environment:
-      - BEDROCK_MANTLE_API_KEY=${BEDROCK_MANTLE_API_KEY}
-      - AWS_REGION=${AWS_REGION}
-```
-
----
-
-## Roadmap
-
-- [ ] Multi-model routing
-- [ ] Cost tracking dashboard
-- [ ] Request replay functionality
-- [ ] Prometheus metrics
-- [ ] OpenTelemetry support
-- [ ] Authentication providers
-- [ ] Multi-region support
-
----
-
-## Contributing
-
-Contributions are welcome! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Open a pull request
-
----
-
-## License
-
-MIT License - see [LICENSE](LICENSE) for details.
-
----
-
-## Acknowledgements
-
-This project builds on the excellent ecosystem around:
-
-- OpenAI API
-- Anthropic API
-- AWS Bedrock
-- Express
-- TypeScript
+A research project. The evidence and knowledge layers are frozen and replay-verified. Projection and retrieval work end to end; the v2 relevance corpus is still being filled in, so there are no published retrieval numbers yet. The proxy part has continued as [aiFlow](https://github.com/Adarshagnihotri0/aiFlow).

@@ -3,7 +3,7 @@
 
 **Date:** 2026-07-18  
 **Lead Architect:** Principal Software Architect  
-**Repository:** `/Users/adarshagnihotri/Desktop/bedrock-proxy`
+**Repository:** `<path-to-project>`
 
 ---
 

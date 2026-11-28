@@ -1,8 +1,8 @@
 # Migration Report - Bedrock Proxy Repository Refactoring
 
 **Generated:** 2026-07-18  
-**Source Repository:** `/Users/adarshagnihotri/aiFlow/future/mcp1.0.0`  
-**Target Repository:** `/Users/adarshagnihotri/aiFlow/future/mcp1.0.0/repo-fixed`  
+**Source Repository:** `<path-to-project>`  
+**Target Repository:** `<path-to-project>`  
 **Method:** Clone + Refactor (original preserved)
 
 ---

@@ -50,7 +50,7 @@ These guarantees are invariant. Any regression requires:
 **Verification**: Test 1.1 (Canonical Serialization)
 
 **Protocol**: RFC-0001 from external repository
-`/Users/adarshagnihotri/Desktop/Projects/whyAI references/canonical-protocol/protocol/rfc/Documents/2026-07-05_RFC-0001-canonical-serialization-protocol.md`
+`<path-to-project> references/canonical-protocol/protocol/rfc/Documents/2026-07-05_RFC-0001-canonical-serialization-protocol.md`
 
 **Implementation**: `src/pipeline/admission-pipeline.ts` → `canonicalSerialize()` → `sortKeys()`
 

@@ -39,6 +39,6 @@ Treat the listed document as the canonical definition of the concept. Other docu
 
 ## Historical Design Records
 
-- [Implementation Summary](../IMPLEMENTATION_SUMMARY.md) - Design rationale
-- [Spike Summary](../SPIKE_SUMMARY.md) - Technology decisions
+- [Implementation Summary](journal/implementation-rationale.md) - Design rationale
+- [Spike Summary](journal/technology-spike.md) - Technology decisions
 - [External Integrations](architecture/External_Integrations.md) - Integration points
