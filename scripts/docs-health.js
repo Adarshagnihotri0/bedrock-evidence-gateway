@@ -555,8 +555,12 @@ const brokenLinksRule = {
   extractLinks(content, filePath) {
     const links = [];
     const lines = content.split('\n');
+    let inFence = false;
     
     lines.forEach((line, idx) => {
+      // Links inside fenced code blocks are examples, not links.
+      if (/^\s*(```|~~~)/.test(line)) inFence = !inFence;
+      if (inFence) return;
       const mdLinks = line.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g);
       for (const match of mdLinks) {
         const url = match[2];

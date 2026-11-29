@@ -125,7 +125,7 @@ phase1/test-results/2026-07-18_phase1-v1.0.0.txt
 ### Frozen Tag
 - **Tag**: phase1-evidence-v1.0.0
 - **Annotated**: Yes
-- **Pushed**: Yes (remote: github.com:Adarshagnihotri0/bedrock-proxysetup.git)
+- **Pushed**: Yes (remote: github.com:Adarshagnihotri0/bedrock-evidence-gateway.git)
 
 ### Repository State
 - **Branch**: main
