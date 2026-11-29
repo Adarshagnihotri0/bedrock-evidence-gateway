@@ -2,21 +2,7 @@
 
 **Long-term memory for AI coding agents, built so that memory is reproducible.** Every agent session leaves evidence behind: terminal runs, test results, git diffs, conversation turns. This project turns that evidence into deduplicated, content-addressed facts, retrieves them by meaning, and appends the relevant ones to the agent's next request through an Anthropic/OpenAI-compatible Bedrock proxy, with no change to the agent.
 
-```
- ingest (npm run ingest)                                   agent request (proxy, MEMORY_RECALL=true)
-      │                                                          │
-┌─────▼────────┐   ┌────────────────────┐   ┌───────────────┐    │  latest user message
-│  Collectors  │──►│ Evidence           │──►│ Knowledge     │    ▼
-│ terminal,    │   │ canonical JSON,    │   │ (type,subject,│  embed → Neo4j vector search
-│ tests, git,  │   │ SHA-256 identity   │   │ predicate,    │    → hydrate facts + evidence from Postgres
-│ conversation │   │ incl. repo + type  │   │ object) + all │    → append <project_memory> to system prompt
-└──────────────┘   └────────────────────┘   │ supporting    │       (400 ms budget, fails open)
-                     Postgres (truth)       │ evidence      │
-                                            └──────┬────────┘
-                                                   │ projection (ingest / embeddings:backfill)
-                                                   ▼
-                                          Neo4j vector index (projection, rebuildable)
-```
+<p align="center"><img src="assets/memory-flow.svg" alt="Write path: agent sessions are admitted as canonical, SHA-256-addressed evidence in Postgres, facts are extracted into Postgres and projected into a Neo4j vector index. Read path: each request passes the gateway, recall embeds the latest user message, searches Neo4j, re-reads facts from Postgres and appends them to the system prompt within 400 ms, then Mantle sends it to Bedrock." width="100%"></p>
 
 ## The problem
 

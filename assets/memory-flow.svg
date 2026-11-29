@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 720" width="1240" height="720" role="img" aria-labelledby="t d">
+  <title id="t">How memory gets in, and back out</title>
+  <desc id="d">Write path: npm run ingest takes terminal runs, test results, git diffs and conversation turns, admits them as canonical, SHA-256-addressed evidence in Postgres, extracts deduplicated facts into Postgres, and projects them into a Neo4j vector index. Read path: each agent request reaches the gateway, recall embeds the latest user message, searches Neo4j, hydrates facts and evidence from Postgres and appends them to the system prompt within 400 ms, failing open; the request then goes to Bedrock Mantle.</desc>
+  <defs>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#59636e"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0969da"/></marker>
+    <marker id="n" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1a7f37"/></marker>
+  </defs>
+  <style>
+    .t{font:700 22px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}
+    .h{font:600 16px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1f2328}
+    .s{font:400 13px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#59636e}
+    .m{font:500 12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;fill:#1f2328}
+    .z{font:600 12px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#59636e;letter-spacing:.06em}
+    .l{font:600 12.5px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#0969da}
+    .lg{font:600 12.5px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#1a7f37}
+    .lk{font:600 12.5px -apple-system,'Segoe UI',Helvetica,Arial,sans-serif;fill:#59636e}
+  </style>
+  <rect x="1" y="1" width="1238" height="718" rx="18" fill="#fff" stroke="#d1d9e0"/>
+  <text x="40" y="52" class="t">How memory gets in, and back out</text>
+  <text x="40" y="78" class="s">Postgres is the truth. Neo4j is a rebuildable index. Recall never blocks the agent.</text>
+
+  <!-- ═════════ WRITE PATH ═════════ -->
+  <text x="40" y="122" class="z">WRITE PATH · npm run ingest</text>
+
+  <!-- sources -->
+  <rect x="40" y="140" width="170" height="168" rx="12" fill="#fff" stroke="#d1d9e0"/>
+  <text x="125" y="170" text-anchor="middle" class="h">Agent sessions</text>
+  <rect x="56" y="186" width="138" height="24" rx="6" fill="#f6f8fa" stroke="#d1d9e0"/><text x="125" y="202" text-anchor="middle" class="m">terminal runs</text>
+  <rect x="56" y="216" width="138" height="24" rx="6" fill="#f6f8fa" stroke="#d1d9e0"/><text x="125" y="232" text-anchor="middle" class="m">test results</text>
+  <rect x="56" y="246" width="138" height="24" rx="6" fill="#f6f8fa" stroke="#d1d9e0"/><text x="125" y="262" text-anchor="middle" class="m">git diffs</text>
+  <rect x="56" y="276" width="138" height="24" rx="6" fill="#f6f8fa" stroke="#d1d9e0"/><text x="125" y="292" text-anchor="middle" class="m">conversation turns</text>
+
+  <!-- admission -->
+  <line x1="210" y1="224" x2="246" y2="224" stroke="#59636e" stroke-width="2" marker-end="url(#g)"/>
+  <rect x="250" y="160" width="176" height="128" rx="12" fill="#fff" stroke="#d1d9e0"/>
+  <text x="338" y="190" text-anchor="middle" class="h">Admission</text>
+  <text x="338" y="214" text-anchor="middle" class="s">canonical JSON (RFC-0001)</text>
+  <text x="338" y="234" text-anchor="middle" class="s">SHA-256 of</text>
+  <text x="338" y="254" text-anchor="middle" class="m">{repository, type,</text>
+  <text x="338" y="271" text-anchor="middle" class="m">content}</text>
+
+  <!-- Postgres zone -->
+  <rect x="452" y="134" width="508" height="190" rx="14" fill="#f6f8fa" stroke="#d1d9e0" stroke-dasharray="7 6"/>
+  <text x="470" y="156" class="z">POSTGRES · SOURCE OF TRUTH</text>
+
+  <line x1="426" y1="224" x2="470" y2="224" stroke="#59636e" stroke-width="2" marker-end="url(#g)"/>
+  <rect x="474" y="172" width="180" height="128" rx="12" fill="#fff" stroke="#d1d9e0"/>
+  <text x="564" y="202" text-anchor="middle" class="h">Evidence</text>
+  <text x="564" y="226" text-anchor="middle" class="s">stored once per hash</text>
+  <text x="564" y="246" text-anchor="middle" class="s">immutable after insert</text>
+  <rect x="496" y="260" width="136" height="24" rx="6" fill="#f6f8fa" stroke="#d1d9e0"/><text x="564" y="276" text-anchor="middle" class="m">content_hash UNIQUE</text>
+
+  <line x1="654" y1="224" x2="736" y2="224" stroke="#59636e" stroke-width="2" marker-end="url(#g)"/>
+  <text x="695" y="214" text-anchor="middle" class="lk">extract</text>
+  <rect x="740" y="172" width="200" height="128" rx="12" fill="#fff" stroke="#d1d9e0"/>
+  <text x="840" y="202" text-anchor="middle" class="h">Knowledge</text>
+  <text x="840" y="224" text-anchor="middle" class="m">(type, subject,</text>
+  <text x="840" y="240" text-anchor="middle" class="m">predicate, object)</text>
+  <text x="840" y="262" text-anchor="middle" class="s">one fact, every piece</text>
+  <text x="840" y="280" text-anchor="middle" class="s">of supporting evidence</text>
+
+  <!-- replay -->
+  <path d="M840 300 C 840 336, 600 336, 600 304" fill="none" stroke="#59636e" stroke-width="1.6" stroke-dasharray="4 4" marker-end="url(#g)"/>
+  <text x="610" y="356" class="lk">ReplayVerifier: re-hash + re-extract = same facts</text>
+
+  <!-- Neo4j -->
+  <line x1="940" y1="224" x2="1010" y2="224" stroke="#1a7f37" stroke-width="2" marker-end="url(#n)"/>
+  <text x="975" y="214" text-anchor="middle" class="lg">project</text>
+  <rect x="1014" y="152" width="190" height="160" rx="12" fill="#dafbe1" stroke="#1a7f37"/>
+  <text x="1109" y="182" text-anchor="middle" class="h">Neo4j</text>
+  <text x="1109" y="204" text-anchor="middle" class="s">vector index</text>
+  <text x="1109" y="230" text-anchor="middle" class="m">hash + embedding</text>
+  <text x="1109" y="248" text-anchor="middle" class="m">+ embedding_model</text>
+  <text x="1109" y="274" text-anchor="middle" class="s">MERGE by hash; only</text>
+  <text x="1109" y="292" text-anchor="middle" class="s">missing facts embedded</text>
+
+  <!-- divider -->
+  <line x1="40" y1="388" x2="1200" y2="388" stroke="#d1d9e0" stroke-dasharray="2 6"/>
+
+  <!-- ═════════ READ PATH ═════════ -->
+  <text x="40" y="420" class="z">READ PATH · every agent request</text>
+
+  <rect x="40" y="520" width="150" height="96" rx="12" fill="#fff" stroke="#d1d9e0"/>
+  <text x="115" y="560" text-anchor="middle" class="h">Claude Code</text>
+  <text x="115" y="582" text-anchor="middle" class="s">or any OpenAI client</text>
+
+  <line x1="190" y1="568" x2="226" y2="568" stroke="#0969da" stroke-width="2" marker-end="url(#b)"/>
+  <rect x="230" y="500" width="196" height="136" rx="12" fill="#fff" stroke="#d1d9e0"/>
+  <text x="328" y="530" text-anchor="middle" class="h">Gateway</text>
+  <text x="328" y="554" text-anchor="middle" class="m">/v1/messages</text>
+  <text x="328" y="572" text-anchor="middle" class="m">/v1/chat/completions</text>
+  <text x="328" y="598" text-anchor="middle" class="s">127.0.0.1 · API key</text>
+  <text x="328" y="618" text-anchor="middle" class="s">one trace per request</text>
+
+  <line x1="426" y1="568" x2="470" y2="568" stroke="#0969da" stroke-width="2" marker-end="url(#b)"/>
+  <rect x="474" y="456" width="330" height="224" rx="12" fill="#ddf4ff" stroke="#0969da"/>
+  <text x="639" y="486" text-anchor="middle" class="h">Memory recall</text>
+  <text x="496" y="516" class="s">1</text><text x="514" y="516" class="s">embed the latest user message</text>
+  <text x="496" y="540" class="s">2</text><text x="514" y="540" class="s">vector search, same embedding model</text>
+  <text x="496" y="564" class="s">3</text><text x="514" y="564" class="s">re-read facts + evidence from Postgres</text>
+  <text x="496" y="588" class="s">4</text><text x="514" y="588" class="s">append them to the system prompt as</text>
+  <text x="514" y="607" class="m">&lt;project_memory&gt;</text>
+  <rect x="496" y="626" width="286" height="34" rx="7" fill="#fff" stroke="#0969da"/>
+  <text x="639" y="648" text-anchor="middle" class="l">400 ms budget · fails open</text>
+
+  <!-- recall ↔ stores -->
+  <path d="M760 456 L 760 410 L 1109 410 L 1109 316" fill="none" stroke="#1a7f37" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#n)"/>
+  <text x="935" y="402" text-anchor="middle" class="lg">search</text>
+  <path d="M564 456 L 564 328" fill="none" stroke="#0969da" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#b)"/>
+  <text x="574" y="438" class="l">hydrate</text>
+
+  <line x1="804" y1="568" x2="840" y2="568" stroke="#0969da" stroke-width="2" marker-end="url(#b)"/>
+  <rect x="844" y="500" width="176" height="136" rx="12" fill="#fff" stroke="#d1d9e0"/>
+  <text x="932" y="530" text-anchor="middle" class="h">Mantle transport</text>
+  <text x="932" y="554" text-anchor="middle" class="s">Anthropic ⇄ OpenAI</text>
+  <text x="932" y="574" text-anchor="middle" class="s">translation, SSE</text>
+  <text x="932" y="600" text-anchor="middle" class="s">aborts when the</text>
+  <text x="932" y="618" text-anchor="middle" class="s">client disconnects</text>
+
+  <line x1="1020" y1="568" x2="1056" y2="568" stroke="#0969da" stroke-width="2" marker-end="url(#b)"/>
+  <rect x="1060" y="520" width="144" height="96" rx="12" fill="#fff" stroke="#d1d9e0"/>
+  <text x="1132" y="556" text-anchor="middle" class="h">AWS Bedrock</text>
+  <text x="1132" y="578" text-anchor="middle" class="m">zai.glm-5</text>
+  <text x="1132" y="596" text-anchor="middle" class="s">or anthropic.*</text>
+</svg>
