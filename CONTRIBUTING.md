@@ -67,24 +67,8 @@ npm start
 
 ### Project Structure
 
-```
-bedrock-proxy/
-├── src/
-│   ├── index.ts          # Entry point
-│   ├── server.ts         # Express routes
-│   ├── bedrock.ts        # Bedrock integration
-│   ├── adapters.ts       # Model adapters
-│   ├── telegram-polling.ts
-│   ├── db/               # Database layer
-│   ├── middleware/       # Request middleware
-│   ├── services/         # Business logic
-│   ├── types/            # TypeScript types
-│   └── utils/            # Utilities
-├── migrations/           # SQL migrations
-├── scripts/              # Operational scripts
-├── docs/                 # Documentation
-└── archive/              # Historical docs
-```
+See the **Layout** section of the [README](README.md#layout).
+Before opening a pull request, `npm run lint && npm run typecheck && npm test` must pass.
 
 ---
 

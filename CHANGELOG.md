@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (second pass, see docs/DESIGN_REVIEW.md §8)
+
+- Ingest now builds the Neo4j projection (nodes, vector index, embeddings); before, the backfill only updated nodes that nothing created, so recall found nothing on a fresh database.
+- Vector search only compares a query with vectors from the same embedding model.
+- Claude Code's block-array system prompt is joined as text instead of sent to the model as JSON; `stop_sequences` and tool errors are translated.
+- Bedrock requests are aborted when the client disconnects or `MANTLE_TIMEOUT_MS` passes.
+- The proxy binds to 127.0.0.1 by default and supports `PROXY_API_KEY`.
+- Execution traces are recorded (one row per request, wall-clock total), with `x-trace-id` on responses.
+- Telegram notification is opt-in (`TELEGRAM_NOTIFY=true`).
+
+### Removed
+
+- The legacy Neo4j conversation mirror and `/memory/*` endpoints (could not store anything), the disabled Telegram bot, the unread Redis stream cache, 14 unreachable modules, commented-out Converse code, and the `ioredis`, `uuid` and `@aws-sdk/client-bedrock-runtime` dependencies.
+
+
 ### Fixed (see docs/DESIGN_REVIEW.md)
 
 - Schema is now in the repository: versioned `migrations/` and `npm run migrate` (the folder was git-ignored, and the code depended on stored procedures that existed only locally).

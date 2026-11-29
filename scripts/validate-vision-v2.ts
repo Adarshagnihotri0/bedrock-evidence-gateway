@@ -22,6 +22,7 @@ import { EvidenceAdmissionPipeline } from '../src/pipeline/admission-pipeline';
 import { PostgresEvidenceProvider } from '../src/adapters/postgres-evidence-provider';
 import { VectorRetrievalService } from '../src/retrieval/vector-retrieval';
 import { BedrockEmbeddingProvider } from '../src/embedding/bedrock-provider';
+import { postgresFromEnv, neo4jFromEnv } from '../src/stores';
 
 interface ConversationTurn {
   role: 'user' | 'assistant';
@@ -127,18 +128,9 @@ async function validateVision(conversationPath: string) {
   console.log('Goal: Does the REAL system produce useful context?\n');
   
   // Initialize production components
-  const pg = new Pool({
-    database: 'bedrock_proxy',
-    user: process.env.PGUSER || 'adarshagnihotri'
-  });
+  const pg = postgresFromEnv();
   
-  const neo4jDriver = neo4j.driver(
-    process.env.NEO4J_URI || 'bolt://localhost:7687',
-    neo4j.auth.basic(
-      process.env.NEO4J_USER || 'neo4j',
-      process.env.NEO4J_PASSWORD || 'test1234'
-    )
-  );
+  const neo4jDriver = neo4jFromEnv();
   
   try {
     // ============================================

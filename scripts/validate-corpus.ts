@@ -10,6 +10,7 @@
 import { Pool } from 'pg';
 import yaml from 'yaml';
 import * as fs from 'fs';
+import { postgresFromEnv } from '../src/stores';
 
 interface RelevantDocument {
   hash: string;
@@ -83,10 +84,7 @@ async function main() {
   const corpusContent = fs.readFileSync(corpusPath, 'utf-8');
   const corpus = yaml.parse(corpusContent) as EvaluationCorpus;
 
-  const pgPool = new Pool({
-    database: 'bedrock_proxy',
-    user: process.env.PGUSER || 'adarshagnihotri'
-  });
+  const pgPool = postgresFromEnv();
 
   try {
     await validateCorpus(corpus, pgPool);

@@ -32,6 +32,8 @@ export class VectorRetrievalService implements RetrievalService {
     private readonly neo4j: Driver,
     private readonly pg: Pool,
     private readonly embedFn: (text: string) => Promise<number[]>,
+    /** Only match vectors made by this model, so a query is never compared with another model's vectors. */
+    private readonly embeddingModel?: string,
   ) {}
 
   async retrieve(query: string, options: RetrievalOptions = {}): Promise<RetrievedKnowledge[]> {
@@ -45,8 +47,9 @@ export class VectorRetrievalService implements RetrievalService {
       const result = await session.run(
         `CALL db.index.vector.queryNodes($indexName, $limit, $embedding)
          YIELD node, score
+         WHERE $model IS NULL OR node.embedding_model = $model
          RETURN node.id AS hash, score`,
-        { indexName: KNOWLEDGE_VECTOR_INDEX, embedding, limit: int(searchLimit) },
+        { indexName: KNOWLEDGE_VECTOR_INDEX, embedding, limit: int(searchLimit), model: this.embeddingModel ?? null },
       );
       hits = result.records.map((record) => ({ hash: record.get('hash') as string, score: record.get('score') as number }));
     } finally {

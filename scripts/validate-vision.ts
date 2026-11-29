@@ -19,6 +19,7 @@ import { Pool } from 'pg';
 import neo4j from 'neo4j-driver';
 import { createHash } from 'crypto';
 import * as fs from 'fs';
+import { postgresFromEnv, neo4jFromEnv } from '../src/stores';
 
 interface ConversationTurn {
   role: 'user' | 'assistant';
@@ -153,18 +154,9 @@ async function validateVision(conversationPath: string) {
   console.log('Goal: Can this system produce useful context from real data?\n');
   
   // Initialize
-  const pg = new Pool({
-    database: 'bedrock_proxy',
-    user: process.env.PGUSER || 'adarshagnihotri'
-  });
+  const pg = postgresFromEnv();
   
-  const neo4jDriver = neo4j.driver(
-    process.env.NEO4J_URI || 'bolt://localhost:7687',
-    neo4j.auth.basic(
-      process.env.NEO4J_USER || 'neo4j',
-      process.env.NEO4J_PASSWORD || 'test1234'
-    )
-  );
+  const neo4jDriver = neo4jFromEnv();
   
   const session = neo4jDriver.session();
   

@@ -10,20 +10,12 @@
 import { Pool } from 'pg';
 import neo4j from 'neo4j-driver';
 import { createHash } from 'crypto';
+import { neo4jFromEnv, postgresFromEnv } from '../src/stores';
 
 async function semanticVerification() {
-  const pg = new Pool({
-    host: 'localhost',
-    port: 5432,
-    database: 'bedrock_proxy',
-    user: 'adarshagnihotri',
-    password: ''
-  });
+  const pg = postgresFromEnv();
 
-  const neo4jDriver = neo4j.driver(
-    'bolt://localhost:7687',
-    neo4j.auth.basic('neo4j', 'test1234')
-  );
+  const neo4jDriver = neo4jFromEnv();
 
   const session = neo4jDriver.session();
 

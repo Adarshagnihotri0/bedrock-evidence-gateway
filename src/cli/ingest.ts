@@ -1,346 +1,159 @@
 #!/usr/bin/env ts-node
+/* eslint-disable no-console -- command-line tool: output goes to the terminal */
 /**
- * Ingest Command - Full Pipeline CLI
- * 
- * One command to process a conversation through the complete system:
- * 
- * Usage:
- *   npx ts-node src/cli/ingest.ts <conversation.md>
- * 
- * Flow:
- *   1. Parse conversation markdown
- *   2. Process each turn through full pipeline (evidence + knowledge)
- *   3. Backfill embeddings if needed
- *   4. Show retrieval results
- * 
- * This is the production entry point for the bedrock-proxy system.
+ * Ingest a Claude Code conversation export: every turn becomes evidence, facts are extracted
+ * into Postgres, then the Neo4j projection (nodes + embeddings) is brought up to date.
+ *
+ *   npm run ingest -- <conversation.md> [--repository <id>] [--no-project]
+ *
+ * The repository ID scopes the evidence (and later recall, via MEMORY_REPOSITORY). It defaults to
+ * MEMORY_REPOSITORY, then the name of the git repository you run this in.
  */
 
-import { Pool } from 'pg';
-import neo4j, { Driver } from 'neo4j-driver';
-import * as fs from 'fs';
-import { FullPipeline } from '../pipeline/full-pipeline';
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { hostname, userInfo } from 'node:os';
+import { basename } from 'node:path';
+import { KnowledgeSupportProvider } from '../adapters/knowledge-support-provider';
 import { PostgresEvidenceProvider } from '../adapters/postgres-evidence-provider';
 import { PostgresKnowledgeProvider } from '../adapters/postgres-knowledge-provider';
-import { KnowledgeSupportProvider } from '../adapters/knowledge-support-provider';
-import { VectorRetrievalService } from '../retrieval/vector-retrieval';
 import { BedrockEmbeddingProvider } from '../embedding/bedrock-provider';
+import { FullPipeline } from '../pipeline/full-pipeline';
+import { projectKnowledge } from '../projection/project';
+import { neo4jFromEnv, postgresFromEnv } from '../stores';
 
-interface ConversationTurn {
+export interface ConversationTurn {
   role: 'user' | 'assistant';
   content: string;
 }
 
-interface ParsedConversation {
-  id?: string;
+export interface ParsedConversation {
   title: string;
   turns: ConversationTurn[];
 }
 
-/**
- * Parse Claude Code conversation markdown
- */
-function parseConversationMarkdown(filePath: string): ParsedConversation {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`File not found: ${filePath}`);
-  }
-  
-  const content = fs.readFileSync(filePath, 'utf-8');
-  const lines = content.split('\n');
-  
+const HEADINGS: [RegExp, ConversationTurn['role']][] = [
+  [/^(?:##\s*User|\*\*User\*\*)/, 'user'],
+  [/^(?:##\s*Assistant|\*\*Assistant\*\*)/, 'assistant'],
+];
+
+/** Parse a Claude Code markdown export: `## User` / `## Assistant` (or bold) headings start turns. */
+export function parseConversation(markdown: string): ParsedConversation {
+  const title = /^#\s+(.+)$/m.exec(markdown)?.[1]?.trim() ?? 'Untitled conversation';
   const turns: ConversationTurn[] = [];
-  let currentRole: 'user' | 'assistant' | null = null;
-  let currentContent: string[] = [];
-  
-  const titleMatch = content.match(/^#\s+(.+)$/m);
-  const title = titleMatch ? titleMatch[1] : 'Untitled Conversation';
-  
-  for (const line of lines) {
-    if (line.startsWith('## User') || line.startsWith('**User**')) {
-      if (currentRole && currentContent.length > 0) {
-        turns.push({
-          role: currentRole,
-          content: currentContent.join('\n').trim()
-        });
-      }
-      currentRole = 'user';
-      currentContent = [];
-    } else if (line.startsWith('## Assistant') || line.startsWith('**Assistant**')) {
-      if (currentRole && currentContent.length > 0) {
-        turns.push({
-          role: currentRole,
-          content: currentContent.join('\n').trim()
-        });
-      }
-      currentRole = 'assistant';
-      currentContent = [];
-    } else if (currentRole) {
-      currentContent.push(line);
+  let role: ConversationTurn['role'] | null = null;
+  let lines: string[] = [];
+  const flush = (): void => {
+    const content = lines.join('\n').trim();
+    if (role && content) turns.push({ role, content });
+  };
+  for (const line of markdown.split('\n')) {
+    const heading = HEADINGS.find(([re]) => re.test(line));
+    if (heading) {
+      flush();
+      role = heading[1];
+      lines = [];
+    } else if (role) {
+      lines.push(line);
     }
   }
-  
-  if (currentRole && currentContent.length > 0) {
-    turns.push({
-      role: currentRole,
-      content: currentContent.join('\n').trim()
-    });
-  }
-  
+  flush();
   return { title, turns };
 }
 
-async function getRepositoryContext() {
-  const { execSync } = require('child_process');
-  
-  return {
-    repositoryId: 'bedrock-proxy',
-    branch: execSync('git rev-parse --abbrev-ref HEAD').toString().trim() || 'main',
-    commit: execSync('git rev-parse HEAD').toString().trim() || 'unknown',
-    name: 'bedrock-proxy',
-    path: process.cwd(),
-    gitStatus: {
-      isClean: true,
-      aheadBehind: { ahead: 0, behind: 0 },
-      uncommittedFiles: 0
-    }
-  };
-}
-
-async function getSessionContext() {
-  return {
-    sessionId: `ingest-${Date.now()}`,
-    userId: process.env.USER || 'unknown',
-    pid: process.pid,
-    cwd: process.cwd(),
-    hostname: require('os').hostname(),
-    platform: process.platform,
-    arch: process.arch,
-    runtime: `node ${process.version}`,
-    agent: 'bedrock-proxy-cli',
-    tool: 'ingest'
-  };
-}
-
-async function backfillEmbeddings(pg: Pool, neo4jDriver: Driver) {
-  const session = neo4jDriver.session();
-  
+function git(...args: string[]): string | null {
   try {
-    // Check for knowledge without embeddings
-    const result = await session.run(`
-      MATCH (k:Knowledge)
-      WHERE k.embedding IS NULL
-      RETURN count(k) as count
-    `);
-    
-    const count = result.records[0].get('count').toNumber();
-    
-    if (count === 0) {
-      console.log('  ✓ All knowledge has embeddings\n');
-      return 0;
-    }
-    
-    console.log(`  Backfilling ${count} knowledge nodes with embeddings...`);
-    
-    // Get all knowledge without embeddings
-    const knowledgeResult = await session.run(`
-      MATCH (k:Knowledge)
-      WHERE k.embedding IS NULL
-      RETURN k.id as id, k.subject as subject, k.predicate as predicate, k.object as object
-      LIMIT 1000
-    `);
-    
-    const embeddingProvider = new BedrockEmbeddingProvider();
-    let embeddedCount = 0;
-    
-    for (const record of knowledgeResult.records) {
-      const id = record.get('id');
-      const subject = record.get('subject');
-      const predicate = record.get('predicate');
-      const object = record.get('object');
-      
-      const text = `${subject} ${predicate} ${object}`;
-      const embedding = await embeddingProvider.embed(text);
-      
-      await session.run(`
-        MATCH (k:Knowledge {id: $id})
-        SET k.embedding = $embedding
-      `, { id, embedding });
-      
-      embeddedCount++;
-      
-      if (embeddedCount % 100 === 0) {
-        console.log(`    Embedded ${embeddedCount}/${count}`);
-      }
-    }
-    
-    console.log(`  ✓ Embedded ${embeddedCount} knowledge nodes\n`);
-    return embeddedCount;
-    
-  } finally {
-    await session.close();
+    return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || null;
+  } catch {
+    return null;
   }
 }
 
-async function main() {
+function flag(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  
-  if (args.length === 0) {
-    console.log('Usage: npx ts-node src/cli/ingest.ts <conversation.md>');
-    console.log('\nExample:');
-    console.log('  npx ts-node src/cli/ingest.ts ~/Desktop/session.md');
+  const file = args.find((a, i) => !a.startsWith('--') && args[i - 1] !== '--repository');
+  if (!file) {
+    console.error('usage: npm run ingest -- <conversation.md> [--repository <id>] [--no-project]');
+    process.exit(2);
+  }
+  const top = git('rev-parse', '--show-toplevel');
+  const repositoryId = flag(args, '--repository') ?? process.env.MEMORY_REPOSITORY ?? (top ? basename(top) : basename(process.cwd()));
+
+  const conversation = parseConversation(readFileSync(file, 'utf8'));
+  if (conversation.turns.length === 0) {
+    console.error(`no "## User" / "## Assistant" turns found in ${file}`);
     process.exit(1);
   }
-  
-  const conversationPath = args[0];
-  
-  console.log('\n🚀 Bedrock Proxy - Full Pipeline Ingestion\n');
-  console.log(`File: ${conversationPath}\n`);
-  
-  // Initialize database connections
-  const pg = new Pool({
-    database: 'bedrock_proxy',
-    user: process.env.PGUSER || 'adarshagnihotri'
+  console.log(`"${conversation.title}": ${conversation.turns.length} turns, repository ${repositoryId}`);
+
+  const pg = postgresFromEnv();
+  const sessionId = `ingest-${Date.now()}`;
+  const pipeline = new FullPipeline({
+    evidenceProvider: new PostgresEvidenceProvider(pg),
+    knowledgeProvider: new PostgresKnowledgeProvider(pg),
+    knowledgeSupportProvider: new KnowledgeSupportProvider(pg),
+    getRepositoryContext: () =>
+      Promise.resolve({
+        repositoryId,
+        name: repositoryId,
+        branch: git('rev-parse', '--abbrev-ref', 'HEAD') ?? 'unknown',
+        commit: git('rev-parse', 'HEAD') ?? 'unknown',
+        path: process.cwd(),
+        gitStatus: { isClean: git('status', '--porcelain') === null, aheadBehind: { ahead: 0, behind: 0 }, uncommittedFiles: 0 },
+      }),
+    getSessionContext: () =>
+      Promise.resolve({
+        sessionId,
+        userId: userInfo().username,
+        pid: process.pid,
+        cwd: process.cwd(),
+        hostname: hostname(),
+        platform: process.platform,
+        arch: process.arch,
+        runtime: `node ${process.version}`,
+        agent: 'bedrock-proxy-cli',
+        tool: 'ingest',
+      }),
   });
-  
-  const neo4jDriver = neo4j.driver(
-    process.env.NEO4J_URI || 'bolt://localhost:7687',
-    neo4j.auth.basic(
-      process.env.NEO4J_USER || 'neo4j',
-      process.env.NEO4J_PASSWORD || 'test1234'
-    )
-  );
-  
+
   try {
-    // ========================================
-    // STEP 1: Parse Conversation
-    // ========================================
-    console.log('📋 Step 1: Parse conversation...');
-    
-    const conversation = parseConversationMarkdown(conversationPath);
-    console.log(`  Title: "${conversation.title}"`);
-    console.log(`  Turns: ${conversation.turns.length}\n`);
-    
-    if (conversation.turns.length === 0) {
-      console.log('❌ No conversation turns found. Check file format.');
-      process.exit(1);
-    }
-    
-    // ========================================
-    // STEP 2: Initialize Pipeline
-    // ========================================
-    console.log('🔧 Step 2: Initialize full pipeline...');
-    
-    const evidenceProvider = new PostgresEvidenceProvider(pg);
-    const knowledgeProvider = new PostgresKnowledgeProvider(pg);
-    const knowledgeSupportProvider = new KnowledgeSupportProvider(pg);
-    
-    const pipeline = new FullPipeline({
-      evidenceProvider,
-      knowledgeProvider,
-      knowledgeSupportProvider,
-      getRepositoryContext,
-      getSessionContext
-    });
-    
-    console.log('  ✓ Evidence pipeline initialized');
-    console.log('  ✓ Knowledge pipeline initialized');
-    console.log('  ✓ Extractor registry initialized\n');
-    
-    // ========================================
-    // STEP 3: Process Conversation
-    // ========================================
-    console.log('💾 Step 3: Process through full pipeline...');
-    
-    const results = [];
-    let totalKnowledge = 0;
-    let totalNewKnowledge = 0;
-    
+    let admitted = 0;
+    let facts = 0;
+    let newFacts = 0;
     for (const [index, turn] of conversation.turns.entries()) {
-      const collectorOutput = {
-        type: 'user_conversation' as const,
-        content: {
-          role: turn.role,
-          message: turn.content,
-          turnIndex: index,
-          conversationId: conversation.id ?? conversation.title,
-          conversationTitle: conversation.title
-        },
-        metadata: {
-          source: 'claude-code-export',
-          file: conversationPath,
-          line: index
-        }
-      };
-      
-      const result = await pipeline.process(collectorOutput);
-      results.push(result);
-      
-      totalKnowledge += result.knowledgeCount;
-      totalNewKnowledge += result.newKnowledgeCount;
-      
-      if ((index + 1) % 5 === 0 || index === conversation.turns.length - 1) {
-        console.log(`  Processed ${index + 1}/${conversation.turns.length} turns`);
-      }
+      const result = await pipeline.process({
+        type: 'user_conversation',
+        content: { role: turn.role, message: turn.content, turnIndex: index, conversationId: conversation.title, conversationTitle: conversation.title },
+        metadata: { source: 'claude-code-export', file, line: index },
+      });
+      if (result.evidenceId) admitted += 1;
+      facts += result.knowledgeCount;
+      newFacts += result.newKnowledgeCount;
     }
-    
-    console.log(`\n  ✓ Admitted ${results.length} evidence`);
-    console.log(`  ✓ Extracted ${totalKnowledge} knowledge (${totalNewKnowledge} new)\n`);
-    
-    // ========================================
-    // STEP 4: Backfill Embeddings
-    // ========================================
-    console.log('🔢 Step 4: Ensure embeddings...');
-    
-    const embeddedCount = await backfillEmbeddings(pg, neo4jDriver);
-    
-    // ========================================
-    // STEP 5: Test Retrieval
-    // ========================================
-    console.log('🔍 Step 5: Test retrieval...');
-    
-    const embeddingProvider = new BedrockEmbeddingProvider();
-    const retrievalService = new VectorRetrievalService(
-      neo4jDriver,
-      pg,
-      (text) => embeddingProvider.embed(text)
-    );
-    
-    const testQueries = [
-      'What is this conversation about?',
-      'What decisions were made?',
-      'What technologies are discussed?'
-    ];
-    
-    for (const query of testQueries) {
-      console.log(`\n  Query: "${query}"`);
-      
-      try {
-        const results = await retrievalService.retrieve(query, { limit: 3 });
-        
-        if (results.length === 0) {
-          console.log('    No results found');
-          continue;
-        }
-        
-        for (const [i, result] of results.entries()) {
-          console.log(`    ${i + 1}. ${result.subject} → ${result.predicate} → ${result.object}`);
-          console.log(`       Confidence: ${result.confidence?.toFixed(2) || 'N/A'}`);
-        }
-      } catch (err: any) {
-        console.log(`    ⚠️  Error: ${err.message}`);
-      }
+    console.log(`evidence: ${admitted} admitted, ${conversation.turns.length - admitted} skipped by policy`);
+    console.log(`knowledge: ${facts} extracted, ${newFacts} new`);
+
+    if (args.includes('--no-project')) return;
+    const driver = neo4jFromEnv();
+    try {
+      const report = await projectKnowledge(pg, driver, new BedrockEmbeddingProvider());
+      console.log(`projection: ${report.embedded} embedded, ${report.upToDate} already current, ${report.knowledge} facts in total`);
+    } finally {
+      await driver.close();
     }
-    
-    console.log('\n✅ Full pipeline completed successfully!\n');
-    
-  } catch (error: any) {
-    console.error('\n❌ Error:', error.message);
-    console.error(error.stack);
-    process.exit(1);
   } finally {
     await pg.end();
-    await neo4jDriver.close();
   }
 }
 
-main();
+if (require.main === module) {
+  main().catch((error: unknown) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
+}

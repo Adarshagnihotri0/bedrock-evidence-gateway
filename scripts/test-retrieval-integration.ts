@@ -17,16 +17,17 @@ import neo4j from 'neo4j-driver';
 import { Pool } from 'pg';
 import { VectorRetrievalService } from '../src/retrieval/vector-retrieval';
 import { BedrockEmbeddingProvider } from '../src/embedding/bedrock-provider';
+import { postgresFromEnv } from '../src/stores';
 
 const NEO4J_URI = process.env.NEO4J_URI || 'bolt://localhost:7687';
 const NEO4J_USER = process.env.NEO4J_USER || 'neo4j';
-const NEO4J_PASSWORD = process.env.NEO4J_PASSWORD || 'test1234';
+const NEO4J_PASSWORD = process.env.NEO4J_PASSWORD ?? '';
 
 async function testRetrievalPipeline() {
   console.log('\n=== Retrieval Integration Test ===\n');
 
   const driver = neo4j.driver(NEO4J_URI, neo4j.auth.basic(NEO4J_USER, NEO4J_PASSWORD));
-  const pgPool = new Pool({ database: 'bedrock_proxy', user: 'adarshagnihotri' });
+  const pgPool = postgresFromEnv();
   const provider = new BedrockEmbeddingProvider();
 
   const retrievalService = new VectorRetrievalService(driver, pgPool, (text) => provider.embed(text));

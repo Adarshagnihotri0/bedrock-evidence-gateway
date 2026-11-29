@@ -13,16 +13,17 @@ import neo4j from 'neo4j-driver';
 import { Pool } from 'pg';
 import { BedrockEmbeddingProvider } from '../src/embedding/bedrock-provider';
 import { backfillEmbeddings } from './embeddings-backfill';
+import { postgresFromEnv } from '../src/stores';
 
 const NEO4J_URI = process.env.NEO4J_URI || 'bolt://localhost:7687';
 const NEO4J_USER = process.env.NEO4J_USER || 'neo4j';
-const NEO4J_PASSWORD = process.env.NEO4J_PASSWORD || 'test1234';
+const NEO4J_PASSWORD = process.env.NEO4J_PASSWORD ?? '';
 
 async function testIdempotency() {
   console.log('\n=== Testing Idempotency ===\n');
   
   const driver = neo4j.driver(NEO4J_URI, neo4j.auth.basic(NEO4J_USER, NEO4J_PASSWORD));
-  const pgPool = new Pool({ database: 'bedrock_proxy', user: 'adarshagnihotri' });
+  const pgPool = postgresFromEnv();
   const provider = new BedrockEmbeddingProvider();
 
   try {

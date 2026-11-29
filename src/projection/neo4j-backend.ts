@@ -18,7 +18,7 @@
  * - Performance at scale (50k+ events)
  */
 
-import neo4j, { Driver, Session } from 'neo4j-driver';
+import neo4j, { Driver, type Integer, type Node } from 'neo4j-driver';
 import { Knowledge } from './types';
 
 export class Neo4jProjectionBackend {
@@ -28,7 +28,7 @@ export class Neo4jProjectionBackend {
   constructor(
     uri: string = process.env.NEO4J_URI || 'bolt://localhost:7687',
     user: string = process.env.NEO4J_USER || 'neo4j',
-    password: string = process.env.NEO4J_PASSWORD || 'test1234'
+    password: string = process.env.NEO4J_PASSWORD ?? ''
   ) {
     this.driver = neo4j.driver(uri, neo4j.auth.basic(user, password));
   }
@@ -174,20 +174,22 @@ export class Neo4jProjectionBackend {
         return null;
       }
 
-      const node = result.records[0].get('k').properties;
-      
+      const node = (result.records[0].get('k') as Node).properties as Record<string, unknown>;
+      const text = (key: string): string => String(node[key] ?? '');
+      const createdAt = node['provenance_createdAt'];
+
       return {
-        id: node.id,
-        hash: node.id,
-        subject: node.subject,
-        predicate: node.predicate,
-        object: node.object,
-        type: node.type || 'fact',
-        confidence: node.confidence,
-        evidenceIds: node.evidenceIds || [],
+        id: text('id'),
+        hash: text('id'),
+        subject: text('subject'),
+        predicate: text('predicate'),
+        object: text('object'),
+        type: (node['type'] as Knowledge['type'] | undefined) ?? 'fact',
+        confidence: Number(node['confidence'] ?? 0),
+        evidenceIds: Array.isArray(node['evidenceIds']) ? node['evidenceIds'].map(String) : [],
         provenance: {
-          repository: node.provenance_repository || undefined,
-          createdAt: node.provenance_createdAt ? new Date(node.provenance_createdAt) : undefined
+          repository: typeof node['provenance_repository'] === 'string' ? node['provenance_repository'] : undefined,
+          createdAt: typeof createdAt === 'string' || typeof createdAt === 'number' ? new Date(createdAt) : undefined,
         }
       };
     } finally {
@@ -212,7 +214,7 @@ export class Neo4jProjectionBackend {
         'MATCH (k:Knowledge) RETURN count(k) as count'
       );
       
-      return result.records[0].get('count').toNumber();
+      return (result.records[0].get('count') as Integer).toNumber();
     } finally {
       await session.close();
     }

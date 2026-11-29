@@ -15,6 +15,7 @@
  */
 
 import neo4j, { Driver } from 'neo4j-driver';
+import { neo4jFromEnv } from '../src/stores';
 
 const DIMENSION = 1536;
 const INDEX_NAME = 'knowledge_embeddings';
@@ -63,13 +64,7 @@ async function createVectorIndex(driver: Driver) {
 }
 
 async function main() {
-  const driver = neo4j.driver(
-    process.env.NEO4J_URI || 'bolt://localhost:7687',
-    neo4j.auth.basic(
-      process.env.NEO4J_USER || 'neo4j',
-      process.env.NEO4J_PASSWORD || 'test1234'
-    )
-  );
+  const driver = neo4jFromEnv();
 
   try {
     await createVectorIndex(driver);

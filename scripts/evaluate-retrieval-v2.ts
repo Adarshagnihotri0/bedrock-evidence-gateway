@@ -20,6 +20,7 @@ import fs from 'fs';
 import { VectorRetrievalService } from '../src/retrieval/vector-retrieval';
 import { EmbeddingProvider } from '../src/embedding/types';
 import { BedrockEmbeddingProvider } from '../src/embedding/bedrock-provider';
+import { postgresFromEnv, neo4jFromEnv } from '../src/stores';
 
 interface RelevantDocument {
   hash: string;
@@ -244,18 +245,9 @@ async function main() {
   }
 
   // Initialize services
-  const driver = neo4j.driver(
-    process.env.NEO4J_URI || 'bolt://localhost:7687',
-    neo4j.auth.basic(
-      process.env.NEO4J_USER || 'neo4j',
-      process.env.NEO4J_PASSWORD || 'test1234'
-    )
-  );
+  const driver = neo4jFromEnv();
 
-  const pgPool = new Pool({
-    database: 'bedrock_proxy',
-    user: process.env.PGUSER || 'adarshagnihotri'
-  });
+  const pgPool = postgresFromEnv();
 
   // Use dynamic import to get provider
   const { MockEmbeddingProvider } = await import('../src/embedding/mock-provider');

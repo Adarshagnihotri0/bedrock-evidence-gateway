@@ -1,4 +1,4 @@
-# Agent Memory: evidence → knowledge → recall
+# Bedrock Evidence Gateway: reproducible memory for coding agents
 
 **Long-term memory for AI coding agents, built so that memory is reproducible.** Every agent session leaves evidence behind: terminal runs, test results, git diffs, conversation turns. This project turns that evidence into deduplicated, content-addressed facts, retrieves them by meaning, and appends the relevant ones to the agent's next request through an Anthropic/OpenAI-compatible Bedrock proxy, with no change to the agent.
 
@@ -13,7 +13,7 @@
 └──────────────┘   └────────────────────┘   │ supporting    │       (400 ms budget, fails open)
                      Postgres (truth)       │ evidence      │
                                             └──────┬────────┘
-                                                   │ embeddings backfill
+                                                   │ projection (ingest / embeddings:backfill)
                                                    ▼
                                           Neo4j vector index (projection, rebuildable)
 ```
@@ -34,6 +34,10 @@ Agents start every session from zero. Vector-only memory answers "what text look
 | Canonical form matches RFC-0001 | one serializer (`src/pipeline/canonical.ts`) used everywhere; rejects NaN/Infinity rather than coercing | `canonical.spec.ts`, `npm run test:canonical` |
 | Memory never blocks the agent | recall has a time budget and fails open | `tests/unit/recall.spec.ts` |
 | Postgres is the source of truth | Neo4j holds only hash + embedding; every result is re-read from Postgres | `tests/projection` (needs Neo4j) |
+| The projection is complete and re-runnable | nodes are MERGEd from Postgres by hash; only facts without a current embedding are embedded | `tests/unit/projection.spec.ts` |
+| A query is only compared with vectors from its own model | every node records `embedding_model`; vector search filters on it | `projection.spec.ts` |
+| The proxy is private by default | binds to 127.0.0.1; `PROXY_API_KEY` is required on every model route when set | `tests/unit/server.spec.ts` |
+| An abandoned request stops costing tokens | the Bedrock call is aborted when the client disconnects or `MANTLE_TIMEOUT_MS` passes | `src/bedrock.ts` |
 
 ## Design decisions
 
@@ -54,22 +58,31 @@ cp .env.example .env               # DATABASE_URL, NEO4J_*, BEDROCK_MANTLE_API_K
 npm ci
 npm run migrate                    # creates evidence, knowledge, knowledge_support, execution_traces
 
-npm run ingest                     # collect evidence → extract knowledge
-npx ts-node scripts/create-vector-index.ts
-npm run embeddings:backfill        # project knowledge + embeddings into Neo4j
+npm run ingest -- session.md       # evidence → knowledge → Neo4j projection (nodes, vector index, embeddings)
+npm run embeddings:backfill        # only after changing the embedding model or rebuilding Neo4j
 
 MEMORY_RECALL=true npm run dev     # proxy on :3000 with recall turned on
 ANTHROPIC_BASE_URL=http://localhost:3000 claude
 ```
 
-Recall settings: `MEMORY_RECALL_TIMEOUT_MS` (400), `MEMORY_RECALL_LIMIT` (8), `MEMORY_RECALL_MIN_SCORE` (0.75), `MEMORY_REPOSITORY` (only recall facts seen in this repository).
+| Setting | Default | |
+|---|---|---|
+| `BEDROCK_MANTLE_API_KEY` | (required) | Bedrock API key for the Mantle endpoint |
+| `BEDROCK_MODEL_ID` | `zai.glm-5` | `anthropic.*` models are forwarded as-is; others are translated to Mantle's OpenAI API and back |
+| `HOST`, `PORT` | `127.0.0.1`, `3000` | set `HOST=0.0.0.0` only together with `PROXY_API_KEY` |
+| `PROXY_API_KEY` | (none) | clients send it as `x-api-key` (Claude Code: `ANTHROPIC_API_KEY`) or `Authorization: Bearer` |
+| `MANTLE_TIMEOUT_MS` | `300000` | whole-request limit, streams included |
+| `DATABASE_URL` | (none) | Postgres; also turns on execution traces (one row per request: routing, recall and Bedrock time) |
+| `MEMORY_RECALL` | `false` | `MEMORY_RECALL_TIMEOUT_MS` (400), `MEMORY_RECALL_LIMIT` (8), `MEMORY_RECALL_MIN_SCORE` (0.75), `MEMORY_REPOSITORY` |
+| `TELEGRAM_NOTIFY` | `false` | send each finished streamed answer to `TELEGRAM_CHAT_ID` (sends model output to Telegram) |
 
 ## Tests
 
 ```bash
-npm run lint         # type-aware ESLint on the memory core, zero warnings
-npm run typecheck
-npm test             # 27 unit and pipeline tests on an in-memory PostgreSQL loaded with the real migrations
+npm run lint         # type-aware ESLint on all of src/, zero warnings
+npm run typecheck    # src/, scripts/ and tests/
+npm test             # 44 tests: pipeline on an in-memory PostgreSQL loaded with the real migrations,
+                     # Anthropic ⇄ OpenAI translation, SSE, the HTTP API end to end, projection
 ```
 
 CI also applies the migrations to a real PostgreSQL 16 (twice, to prove they're idempotent) and runs the projection tests against a real Neo4j 5.
@@ -82,14 +95,18 @@ src/pipeline/      canonical JSON, evidence admission, knowledge admission, repl
 src/extractors/    terminal-output and conversation extractors, typed content readers
 src/adapters/      Postgres providers for evidence, knowledge and support
 src/embedding/     Bedrock, OpenAI and deterministic mock embedding providers
-src/projection/    Neo4j projection backend
+src/projection/    Neo4j projection: build nodes, vector index and embeddings from Postgres
 src/retrieval/     vector retrieval service and CLI
 src/memory/        recall: retrieve, format and inject memory into proxied requests
-src/server.ts      Anthropic/OpenAI-compatible proxy to Bedrock
+src/mantle/        Anthropic ⇄ OpenAI translation and the SSE reader (pure, tested)
+src/bedrock.ts     Mantle transport: timeouts, client-disconnect abort, upstream status pass-through
+src/server.ts      Anthropic/OpenAI-compatible HTTP API (createApp), auth, traces
+src/tracing.ts     execution traces (DR-002)
+src/cli/ingest.ts  conversation export → evidence → knowledge → projection
 evaluation/        graded retrieval corpus
 docs/              architecture per phase, ADRs, invariants, design review, journal
 ```
 
 ## Status and limitations
 
-Research project, working end to end: ingest, replay-verified knowledge, vector retrieval and recall into live agent requests. Known gaps are listed in the [design review](docs/DESIGN_REVIEW.md#known-limitations): no temporal invalidation of superseded facts, rule-based extraction, and no check yet that query and index embeddings come from the same model. The older Graphiti mirroring (`ENABLE_MEMORY_INTEGRATION`) is kept for comparison but is not part of this pipeline. The general-purpose gateway continued as [aiFlow](https://github.com/Adarshagnihotri0/aiFlow).
+Research project, working end to end: ingest, replay-verified knowledge, vector retrieval and recall into live agent requests. Known gaps are listed in the [design review](docs/DESIGN_REVIEW.md#known-limitations): no temporal invalidation of superseded facts, and rule-based extraction. The `docs/architecture` audits describe the codebase as it was during each phase. The general-purpose gateway continued as [aiFlow](https://github.com/Adarshagnihotri0/aiFlow).

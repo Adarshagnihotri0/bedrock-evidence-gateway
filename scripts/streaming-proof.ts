@@ -10,15 +10,10 @@
 import { Pool } from 'pg';
 // @ts-ignore
 import QueryStream from 'pg-query-stream';
+import { postgresFromEnv } from '../src/stores';
 
 async function proveStreaming() {
-  const pg = new Pool({
-    host: 'localhost',
-    port: 5432,
-    database: 'bedrock_proxy',
-    user: 'adarshagnihotri',
-    password: ''
-  });
+  const pg = postgresFromEnv();
 
   try {
     console.log('🔬 Streaming Memory Proof\n');

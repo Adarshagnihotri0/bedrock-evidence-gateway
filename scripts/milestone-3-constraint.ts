@@ -9,12 +9,10 @@
  */
 
 import neo4j from 'neo4j-driver';
+import { neo4jFromEnv } from '../src/stores';
 
 async function createUniqueConstraint() {
-  const driver = neo4j.driver(
-    'bolt://localhost:7687',
-    neo4j.auth.basic('neo4j', 'test1234')
-  );
+  const driver = neo4jFromEnv();
 
   const session = driver.session();
 

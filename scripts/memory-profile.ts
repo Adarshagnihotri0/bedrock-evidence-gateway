@@ -14,6 +14,7 @@ import { Pool } from 'pg';
 import QueryStream from 'pg-query-stream';
 import * as v8 from 'v8';
 import * as process from 'process';
+import { postgresFromEnv } from '../src/stores';
 
 function getMemoryMB() {
   const mem = process.memoryUsage();
@@ -26,13 +27,7 @@ function getMemoryMB() {
 }
 
 async function profileBufferedQuery(count: number) {
-  const pg = new Pool({
-    host: 'localhost',
-    port: 5432,
-    database: 'bedrock_proxy',
-    user: 'adarshagnihotri',
-    password: ''
-  });
+  const pg = postgresFromEnv();
 
   try {
     console.log(`\n📊 Buffered Query (pg.query)\n`);
@@ -69,13 +64,7 @@ async function profileBufferedQuery(count: number) {
 }
 
 async function profileStreamingQuery(count: number) {
-  const pg = new Pool({
-    host: 'localhost',
-    port: 5432,
-    database: 'bedrock_proxy',
-    user: 'adarshagnihotri',
-    password: ''
-  });
+  const pg = postgresFromEnv();
 
   try {
     console.log(`\n📊 Streaming Query (pg-query-stream)\n`);

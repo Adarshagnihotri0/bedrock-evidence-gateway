@@ -8,10 +8,9 @@
  *   npx ts-node src/retrieval/cli.ts "How does replay validation work?"
  */
 
-import neo4j from 'neo4j-driver';
-import { Pool } from 'pg';
 import { VectorRetrievalService } from './vector-retrieval';
 import { BedrockEmbeddingProvider } from '../embedding/bedrock-provider';
+import { postgresFromEnv, neo4jFromEnv } from '../stores';
 
 async function main(): Promise<void> {
   const query = process.argv[2];
@@ -22,18 +21,9 @@ async function main(): Promise<void> {
   }
 
   // Initialize services
-  const neo4jDriver = neo4j.driver(
-    process.env.NEO4J_URI || 'bolt://localhost:7687',
-    neo4j.auth.basic(
-      process.env.NEO4J_USER || 'neo4j',
-      process.env.NEO4J_PASSWORD || 'test1234'
-    )
-  );
+  const neo4jDriver = neo4jFromEnv();
 
-  const pgPool = new Pool({
-    database: 'bedrock_proxy',
-    user: process.env.PGUSER || 'adarshagnihotri'
-  });
+  const pgPool = postgresFromEnv();
 
   // Use Bedrock Mantle embedding provider (via local proxy)
   const embeddingProvider = new BedrockEmbeddingProvider();

@@ -18,6 +18,7 @@ import fs from 'fs';
 import { VectorRetrievalService } from '../src/retrieval/vector-retrieval';
 import { BedrockEmbeddingProvider } from '../src/embedding/bedrock-provider';
 import { EmbeddingProvider } from '../src/embedding/types';
+import { postgresFromEnv, neo4jFromEnv } from '../src/stores';
 
 interface QueryTest {
   query: string;
@@ -143,18 +144,9 @@ async function main() {
   console.log(`Loaded ${corpus.queries.length} test queries from ${corpusPath}\n`);
 
   // Initialize services
-  const driver = neo4j.driver(
-    process.env.NEO4J_URI || 'bolt://localhost:7687',
-    neo4j.auth.basic(
-      process.env.NEO4J_USER || 'neo4j',
-      process.env.NEO4J_PASSWORD || 'test1234'
-    )
-  );
+  const driver = neo4jFromEnv();
 
-  const pgPool = new Pool({
-    database: 'bedrock_proxy',
-    user: process.env.PGUSER || 'adarshagnihotri'
-  });
+  const pgPool = postgresFromEnv();
 
   const provider = new BedrockEmbeddingProvider();
   const retrievalService = new VectorRetrievalService(

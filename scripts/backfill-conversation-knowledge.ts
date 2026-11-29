@@ -6,10 +6,11 @@
 
 import { Pool } from 'pg';
 import neo4j from 'neo4j-driver';
+import { neo4jFromEnv, postgresFromEnv } from '../src/stores';
 
 async function backfillRealKnowledge() {
-  const pg = new Pool({ database: 'bedrock_proxy', user: 'adarshagnihotri' });
-  const neo4jDriver = neo4j.driver('bolt://localhost:7687', neo4j.auth.basic('neo4j', 'test1234'));
+  const pg = postgresFromEnv();
+  const neo4jDriver = neo4jFromEnv();
   
   const session = neo4jDriver.session();
   

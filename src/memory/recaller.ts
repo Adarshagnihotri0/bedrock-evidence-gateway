@@ -19,6 +19,6 @@ export function getRecaller(env: NodeJS.ProcessEnv = process.env): Recaller {
   );
   const pool = new Pool({ connectionString: env.DATABASE_URL, max: 4 });
   const embeddings = new BedrockEmbeddingProvider();
-  instance = new VectorRetrievalService(driver, pool, (text) => embeddings.embed(text));
+  instance = new VectorRetrievalService(driver, pool, (text) => embeddings.embed(text), embeddings.model);
   return instance;
 }
